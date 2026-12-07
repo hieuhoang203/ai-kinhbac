@@ -16,6 +16,9 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  flyway:
+    baseline-on-migrate: true
+    baseline-version: 7
 
 app:
   cors:
