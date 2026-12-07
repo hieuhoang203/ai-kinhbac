@@ -1,0 +1,44 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  config:
+    import: optional:file:.env[.properties]
+  application:
+    name: aishop-backend
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/aishop}
+    username: ${SPRING_DATASOURCE_USERNAME:aishop_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:aishop_secret}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  telegram:
+    mode: ${TELEGRAM_BOT_MODE:polling}
+    bot-username: ${TELEGRAM_BOT_USERNAME:}
+    bot-token: ${TELEGRAM_BOT_TOKEN:}
+    webhook-url: ${TELEGRAM_WEBHOOK_URL:}
+    webhook-secret: ${TELEGRAM_WEBHOOK_SECRET:}
+    mini-app-url: ${TELEGRAM_MINI_APP_URL:}
+    admin-ids: ${TELEGRAM_ADMIN_IDS:}
+  altivox:
+    base-url: ${ALTIVOX_BASE_URL:https://api.altivoxai.com/api/v1}
+    api-key: ${ALTIVOX_API_KEY:}
+    markup-percent: ${ALTIVOX_MARKUP_PERCENT:0}
+  payos:
+    base-url: ${PAYOS_BASE_URL:https://api-merchant.payos.vn}
+    client-id: ${PAYOS_CLIENT_ID:}
+    api-key: ${PAYOS_API_KEY:}
+    checksum-key: ${PAYOS_CHECKSUM_KEY:}
+  pricing:
+    markup-percent: ${PRICE_MARKUP_PERCENT:20}
+    markup-fixed: ${PRICE_MARKUP_FIXED:0}
+    round-step: ${PRICE_ROUND_STEP:1000}
+    overrides-json: ${PRICE_OVERRIDES_JSON:}

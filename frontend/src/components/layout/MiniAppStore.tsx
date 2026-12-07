@@ -1,0 +1,2138 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  Bell,
+  CheckCheck,
+  CheckCircle2,
+  ClipboardList,
+  Copy,
+  ExternalLink,
+  Gift,
+  Link2,
+  Loader2,
+  MessageCircle,
+  Minus,
+  PackageCheck,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Search,
+  Send,
+  Share2,
+  ShieldAlert,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Store,
+  User,
+  Wallet,
+  X,
+} from "lucide-react";
+import { useTelegram } from "@/hooks/useTelegram";
+import { formatVnd } from "@/lib/format";
+import { ProductIcon } from "@/components/ui/ProductIcon";
+import type {
+  AppNotification,
+  LocalOrderHistoryItem,
+  PayOsPaymentSession,
+  PayOsStatusResponse,
+  RecentPublicOrder,
+  ReferralInfo,
+  SourceBalanceResponse,
+  SourceCatalogResponse,
+  SourceCategory,
+  SourceOrderResponse,
+  SourceProduct,
+} from "@/types";
+
+type ActiveTab = "shop" | "orders" | "account";
+
+function mapIconKey(
+  product: SourceProduct
+): "cpu" | "bot" | "headphones" | "zap" | "shield" | "package" | "sparkles" | "smartphone" {
+  const hay = `${product.category ?? ""} ${product.name}`.toLowerCase();
+  if (hay.includes("spotify") || hay.includes("music") || hay.includes("tidal")) {
+    return "headphones";
+  }
+  if (hay.includes("gpt") || hay.includes("claude") || hay.includes("gemini") || hay.includes("ai")) {
+    return "bot";
+  }
+  if (hay.includes("vpn") || hay.includes("security") || hay.includes("kaspersky")) {
+    return "shield";
+  }
+  if (hay.includes("api") || hay.includes("cursor") || hay.includes("dev")) {
+    return "cpu";
+  }
+  if (hay.includes("youtube") || hay.includes("netflix") || hay.includes("canva")) {
+    return "sparkles";
+  }
+  return "package";
+}
+
+function formatWarranty(policy?: string | null): string | null {
+  if (!policy) return null;
+  const map: Record<string, string> = {
+    bh1m: "BH 1 tháng",
+    bh3m: "BH 3 tháng",
+    bh6m: "BH 6 tháng",
+    bh12m: "BH 12 tháng",
+    full: "BH trọn gói",
+  };
+  return map[policy.toLowerCase()] ?? policy.toUpperCase();
+}
+
+function formatDeliveryMode(mode?: string | null): string {
+  if (!mode) return "Giao tự động";
+  if (mode === "add_mail") return "Nâng cấp chính chủ";
+  if (mode === "auto_stock") return "Giao tự động tức thì";
+  return mode;
+}
+
+interface MiniAppStoreProps {
+  initialCategories?: SourceCategory[];
+  initialProducts?: SourceProduct[];
+}
+
+export function MiniAppStore({
+  initialCategories = [],
+  initialProducts = [],
+}: MiniAppStoreProps) {
+  const { user, startParam, isInsideTelegram, haptic, hapticSuccess, webApp } = useTelegram();
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>("shop");
+
+  // Live Altivox state (hydrated instantly via SSR when available)
+  const [categories, setCategories] = useState<SourceCategory[]>(initialCategories);
+  const [products, setProducts] = useState<SourceProduct[]>(initialProducts);
+  const [balance, setBalance] = useState<SourceBalanceResponse | null>(null);
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(initialProducts.length === 0);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+
+  // Filters
+  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Selected product & payOS QR checkout sheet
+  const [selectedProduct, setSelectedProduct] = useState<SourceProduct | null>(null);
+  const [orderQty, setOrderQty] = useState(1);
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [isOrdering, setIsOrdering] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [paymentSession, setPaymentSession] = useState<PayOsPaymentSession | null>(null);
+  const [paymentStatus, setPaymentStatus] = useState<string>("PENDING");
+  const [isCheckingPayment, setIsCheckingPayment] = useState(false);
+  const [orderResult, setOrderResult] = useState<SourceOrderResponse | null>(null);
+
+  // Orders history + live lookup
+  const [orderHistory, setOrderHistory] = useState<LocalOrderHistoryItem[]>([]);
+  const [orderSearchQuery, setOrderSearchQuery] = useState("");
+  const [lookupCode, setLookupCode] = useState("");
+  const [lookupResult, setLookupResult] = useState<SourceOrderResponse | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [isLookingUp, setIsLookingUp] = useState(false);
+
+  // Connect bot state
+  const [isConnecting, setIsConnecting] = useState(false);
+
+  // Growth & Trust states: Referral, Social Proof, 1-Tap Warranty Claim
+  const [referral, setReferral] = useState<ReferralInfo | null>(null);
+  const [recentOrders, setRecentOrders] = useState<RecentPublicOrder[]>([]);
+  const [tickerIdx, setTickerIdx] = useState(0);
+  const [claimingOrderCode, setClaimingOrderCode] = useState<string | null>(null);
+  const [claimReason, setClaimReason] = useState("");
+  const [isSubmittingClaim, setIsSubmittingClaim] = useState(false);
+
+  // Notifications bell state
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<"ALL" | "UNREAD">("ALL");
+
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2600);
+  };
+
+  const fetchBalance = useCallback(async () => {
+    try {
+      const balRes = await fetch("/api/source/balance", { cache: "no-store" });
+      const balJson = (await balRes.json()) as SourceBalanceResponse;
+      if (balRes.ok && balJson.success) {
+        setBalance(balJson);
+      }
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  const fetchLiveData = useCallback(async (silent = false, forceRefresh = false) => {
+    if (!silent) {
+      setIsLoadingCatalog(true);
+    }
+    setCatalogError(null);
+    try {
+      const url = forceRefresh ? "/api/source/catalog?refresh=1" : "/api/source/catalog";
+      const catRes = await fetch(url, { cache: "no-store" });
+      const catJson = (await catRes.json()) as SourceCatalogResponse;
+      if (catRes.ok && catJson.success) {
+        const nextProducts = catJson.products ?? [];
+        setCategories(catJson.categories ?? []);
+        setProducts(nextProducts);
+        setSelectedProduct((prev) =>
+          prev ? nextProducts.find((p) => p.id === prev.id) ?? prev : null
+        );
+      } else if (!silent) {
+        setCatalogError(catJson.message || "Không thể tải danh mục từ nguồn Altivox");
+      }
+    } catch {
+      if (!silent) {
+        setCatalogError("Lỗi kết nối tới server API");
+      }
+    } finally {
+      if (!silent) {
+        setIsLoadingCatalog(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    // Only fetch catalog on mount if SSR didn't already hydrate products
+    if (initialProducts.length === 0) {
+      fetchLiveData(false, false);
+    }
+    // Load balance lazily in background so it never blocks products
+    void fetchBalance();
+  }, [fetchLiveData, fetchBalance, initialProducts.length]);
+
+  // Load persisted customer order history from PostgreSQL when Telegram user is available
+  useEffect(() => {
+    if (!user?.id) return;
+    fetch(`/api/orders?telegramUserId=${user.id}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { success?: boolean; orders?: LocalOrderHistoryItem[] }) => {
+        if (d.success && Array.isArray(d.orders)) {
+          setOrderHistory(d.orders);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+
+    const fullName = [user.first_name, user.last_name].filter(Boolean).join(" ");
+    const params = new URLSearchParams({
+      telegramUserId: String(user.id),
+      telegramUsername: user.username || "",
+      fullName,
+      startParam: startParam || "",
+    });
+    fetch(`/api/referral?${params.toString()}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { success?: boolean } & Partial<ReferralInfo>) => {
+        if (d.success && d.referralLink) {
+          setReferral({
+            referralLink: d.referralLink,
+            referralCount: d.referralCount ?? 0,
+            rewardBalance: d.rewardBalance ?? 0,
+            referrerReward: d.referrerReward ?? 10000,
+            newUserDiscount: d.newUserDiscount ?? 5000,
+          });
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+  }, [user, startParam]);
+
+  const fetchNotifications = useCallback(async () => {
+    try {
+      const qs = user?.id ? `?telegramUserId=${user.id}` : "";
+      const res = await fetch(`/api/notifications${qs}`, { cache: "no-store" });
+      const data = (await res.json()) as {
+        success?: boolean;
+        notifications?: AppNotification[];
+      };
+      if (res.ok && data.success && Array.isArray(data.notifications)) {
+        // Merge localStorage read IDs for guest browsers without telegramUserId
+        let localReadIds: number[] = [];
+        if (!user?.id && typeof window !== "undefined") {
+          try {
+            localReadIds = JSON.parse(
+              localStorage.getItem("aishop_read_notifs") || "[]"
+            ) as number[];
+          } catch {
+            localReadIds = [];
+          }
+        }
+        setNotifications(
+          data.notifications.map((n) => ({
+            ...n,
+            isRead: user?.id ? n.isRead : localReadIds.includes(n.id),
+          }))
+        );
+      }
+    } catch {
+      // non-fatal
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void fetchNotifications();
+  }, [fetchNotifications]);
+
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.isRead).length,
+    [notifications]
+  );
+
+  const toggleNotificationRead = async (notif: AppNotification) => {
+    const nextRead = !notif.isRead;
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === notif.id ? { ...n, isRead: nextRead } : n))
+    );
+
+    if (!user?.id && typeof window !== "undefined") {
+      try {
+        const cur = new Set<number>(
+          JSON.parse(localStorage.getItem("aishop_read_notifs") || "[]") as number[]
+        );
+        if (nextRead) cur.add(notif.id);
+        else cur.delete(notif.id);
+        localStorage.setItem("aishop_read_notifs", JSON.stringify(Array.from(cur)));
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    await fetch("/api/notifications/read", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        telegramUserId: user?.id,
+        notificationId: notif.id,
+        read: nextRead,
+      }),
+    }).catch(() => {});
+  };
+
+  const markAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    if (!user?.id && typeof window !== "undefined") {
+      try {
+        localStorage.setItem(
+          "aishop_read_notifs",
+          JSON.stringify(notifications.map((n) => n.id))
+        );
+      } catch {
+        // ignore
+      }
+    } else {
+      await fetch("/api/notifications/read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ telegramUserId: user?.id, markAll: true }),
+      }).catch(() => {});
+    }
+    showToast("Đã đánh dấu tất cả thông báo là đã đọc");
+  };
+
+  const handleBuyFromNotification = (notif: AppNotification) => {
+    if (!notif.isRead) {
+      void toggleNotificationRead(notif);
+    }
+    setIsNotifOpen(false);
+    setActiveTab("shop");
+
+    const meta = notif.metadata;
+    const found =
+      (meta?.productId ? products.find((p) => p.id === meta.productId) : undefined) ||
+      (meta?.productName
+        ? products.find((p) =>
+            p.name.toLowerCase().includes(meta.productName!.toLowerCase())
+          )
+        : undefined);
+
+    if (found) {
+      openProductSheet(found);
+    } else if (meta?.productName) {
+      setSearchQuery(meta.productName);
+      showToast(`Đang tìm "${meta.productName}" trong cửa hàng`);
+    }
+  };
+
+  // Load masked social proof recent orders
+  useEffect(() => {
+    fetch("/api/public/recent-orders", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { success?: boolean; items?: RecentPublicOrder[] }) => {
+        if (d.success && Array.isArray(d.items)) {
+          setRecentOrders(d.items);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+  }, []);
+
+  useEffect(() => {
+    if (recentOrders.length <= 1) return;
+    const t = setInterval(() => {
+      setTickerIdx((i) => (i + 1) % recentOrders.length);
+    }, 4000);
+    return () => clearInterval(t);
+  }, [recentOrders.length]);
+
+  // Real-time price sync: Admin saves pricing -> SSE pushes immediately to open Mini App
+  useEffect(() => {
+    const es = new EventSource("/api/source/pricing-events");
+    es.addEventListener("pricing-updated", () => {
+      fetchLiveData(true);
+    });
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        fetchLiveData(true);
+      }
+    };
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+
+    return () => {
+      es.close();
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+    };
+  }, [fetchLiveData]);
+
+  // Categories that currently have live products
+  const activeCategories = useMemo(() => {
+    const withProducts = categories.filter((c) => c.productCount > 0);
+    return withProducts.length > 0 ? withProducts : categories.slice(0, 12);
+  }, [categories]);
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      const matchCat =
+        selectedCategory === "ALL" ||
+        p.categoryId === selectedCategory ||
+        p.category === selectedCategory;
+      const matchSearch =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        (p.description ?? "").toLowerCase().includes(q) ||
+        (p.category ?? "").toLowerCase().includes(q);
+      return matchCat && matchSearch;
+    });
+  }, [products, selectedCategory, searchQuery]);
+
+  const openProductSheet = (product: SourceProduct) => {
+    haptic("light");
+    setSelectedProduct(product);
+    setOrderQty(1);
+    setCustomerEmail("");
+    setOrderError(null);
+    setPaymentSession(null);
+    setPaymentStatus("PENDING");
+    setOrderResult(null);
+  };
+
+  const needsAccountInput = (p: SourceProduct) =>
+    p.requiresCustomerEmail || p.isUpgradeAccount;
+
+  const handleCreatePayOsQr = async () => {
+    if (!selectedProduct) return;
+    setOrderError(null);
+
+    if (needsAccountInput(selectedProduct)) {
+      const lines = customerEmail
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (lines.length < orderQty) {
+        setOrderError(
+          `Sản phẩm này yêu cầu nhập đủ ${orderQty} dòng thông tin tài khoản/email (mỗi dòng 1 tài khoản).`
+        );
+        return;
+      }
+    }
+
+    setIsOrdering(true);
+    try {
+      const res = await fetch("/api/payments/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: selectedProduct.id,
+          productName: selectedProduct.name,
+          quantity: orderQty,
+          amount: selectedProduct.price * orderQty,
+          customerEmail: customerEmail.trim() || undefined,
+          telegramUserId: user?.id,
+          telegramUsername: user?.username,
+          customerFullName: user
+            ? [user.first_name, user.last_name].filter(Boolean).join(" ")
+            : undefined,
+          returnUrl: typeof window !== "undefined" ? window.location.href : undefined,
+          cancelUrl: typeof window !== "undefined" ? window.location.href : undefined,
+        }),
+      });
+
+      const data = (await res.json()) as PayOsPaymentSession;
+      if (!res.ok || !data.success) {
+        setOrderError(data.message || `Không thể tạo mã QR thanh toán (HTTP ${res.status})`);
+        return;
+      }
+
+      setPaymentSession(data);
+      setPaymentStatus(data.status || "PENDING");
+      haptic("medium");
+    } catch {
+      setOrderError("Không thể kết nối cổng thanh toán payOS. Vui lòng thử lại.");
+    } finally {
+      setIsOrdering(false);
+    }
+  };
+
+  const applyFulfillmentResult = useCallback(
+    (
+      fulfillment: SourceOrderResponse,
+      session: PayOsPaymentSession,
+      product: SourceProduct,
+      qty: number
+    ) => {
+      setPaymentStatus("PAID");
+      setOrderResult(fulfillment);
+      hapticSuccess();
+      if (fulfillment.success) {
+        showToast(`Thanh toán & giao hàng thành công: ${fulfillment.orderCode}`);
+        setOrderHistory((prev) => [
+          {
+            orderCode: fulfillment.orderCode || String(session.orderCode),
+            clientOrderCode: session.description,
+            productName: product.name,
+            quantity: qty,
+            totalAmount: session.amount,
+            status: "ĐÃ THANH TOÁN & GIAO HÀNG",
+            deliveredText: fulfillment.deliveredText,
+            createdAt: new Date().toLocaleString("vi-VN"),
+          },
+          ...prev,
+        ]);
+      } else {
+        setOrderError(
+          fulfillment.message ||
+            "Đã nhận thanh toán nhưng tạo đơn nguồn gặp lỗi. Vui lòng liên hệ hỗ trợ."
+        );
+      }
+      fetchLiveData();
+    },
+    [fetchLiveData, hapticSuccess]
+  );
+
+  const checkPaymentNow = useCallback(
+    async (session: PayOsPaymentSession, product: SourceProduct, qty: number) => {
+      setIsCheckingPayment(true);
+      try {
+        const res = await fetch(
+          `/api/payments/status/${session.orderCode}?token=${encodeURIComponent(session.orderToken)}`,
+          { cache: "no-store" }
+        );
+        const data = (await res.json()) as PayOsStatusResponse;
+        if (!res.ok || !data.success) return;
+
+        setPaymentStatus(data.status);
+
+        if (data.status === "PAID" && data.fulfillment) {
+          applyFulfillmentResult(data.fulfillment, session, product, qty);
+        } else if (data.status === "CANCELLED" || data.status === "EXPIRED") {
+          setOrderError("Giao dịch đã bị hủy hoặc hết hạn. Vui lòng tạo mã QR mới.");
+        } else {
+          showToast("Chưa ghi nhận chuyển khoản, vui lòng chờ vài giây sau khi chuyển.");
+        }
+      } catch {
+        showToast("Không thể kiểm tra giao dịch lúc này.");
+      } finally {
+        setIsCheckingPayment(false);
+      }
+    },
+    [applyFulfillmentResult]
+  );
+
+  // Real-time SSE listener: payOS Webhook -> Server -> pushes instantly to Mini App (ZERO polling)
+  useEffect(() => {
+    if (
+      !paymentSession ||
+      !selectedProduct ||
+      orderResult ||
+      paymentStatus === "PAID" ||
+      paymentStatus === "CANCELLED" ||
+      paymentStatus === "EXPIRED"
+    ) {
+      return;
+    }
+
+    const es = new EventSource(`/api/payments/events/${paymentSession.orderCode}`);
+    es.addEventListener("paid", (event) => {
+      try {
+        const payload = JSON.parse((event as MessageEvent).data) as {
+          fulfillment?: SourceOrderResponse;
+        };
+        if (payload.fulfillment) {
+          applyFulfillmentResult(payload.fulfillment, paymentSession, selectedProduct, orderQty);
+        }
+      } finally {
+        es.close();
+      }
+    });
+
+    return () => {
+      es.close();
+    };
+  }, [
+    paymentSession,
+    selectedProduct,
+    orderQty,
+    orderResult,
+    paymentStatus,
+    applyFulfillmentResult,
+  ]);
+
+  const handleLookupOrder = async () => {
+    const code = lookupCode.trim();
+    if (!code) return;
+    setIsLookingUp(true);
+    setLookupError(null);
+    setLookupResult(null);
+    try {
+      const res = await fetch(`/api/source/orders/${encodeURIComponent(code)}`, {
+        cache: "no-store",
+      });
+      const data = (await res.json()) as SourceOrderResponse;
+      if (!res.ok) {
+        setLookupError(data.message || `Không tìm thấy đơn hàng ${code}`);
+      } else {
+        setLookupResult(data);
+      }
+    } catch {
+      setLookupError("Lỗi tra cứu đơn hàng.");
+    } finally {
+      setIsLookingUp(false);
+    }
+  };
+
+  const handleConnectBot = async () => {
+    setIsConnecting(true);
+    try {
+      const res = await fetch("/api/source/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientName: "AI Kinh Bắc",
+          botUsername: "aikinhbac_bot",
+        }),
+      });
+      if (res.ok) {
+        hapticSuccess();
+        showToast("Đã đồng bộ kết nối @aikinhbac_bot với nguồn!");
+        fetchLiveData();
+      } else {
+        const err = (await res.json().catch(() => ({}))) as { message?: string };
+        showToast(err.message || "Không thể kết nối bot");
+      }
+    } catch {
+      showToast("Lỗi kết nối server");
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const copyText = (text: string) => {
+    navigator.clipboard?.writeText(text);
+    showToast("Đã sao chép!");
+  };
+
+  const handleSubmitWarrantyClaim = async (order: LocalOrderHistoryItem) => {
+    if (!claimReason.trim()) {
+      showToast("Vui lòng mô tả ngắn gọn lỗi bạn đang gặp");
+      return;
+    }
+    setIsSubmittingClaim(true);
+    try {
+      const res = await fetch("/api/orders/warranty-claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId: order.id,
+          orderCode: order.orderCode,
+          telegramUserId: user?.id,
+          telegramUsername: user?.username,
+          customerName: displayName,
+          productName: order.productName,
+          reason: claimReason.trim(),
+        }),
+      });
+      const json = (await res.json()) as { success?: boolean; message?: string };
+      if (res.ok && json.success) {
+        hapticSuccess();
+        showToast("Đã gửi yêu cầu bảo hành tới Admin!");
+        setClaimingOrderCode(null);
+        setClaimReason("");
+      } else {
+        showToast(json.message || "Không thể gửi yêu cầu bảo hành");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi gửi yêu cầu bảo hành");
+    } finally {
+      setIsSubmittingClaim(false);
+    }
+  };
+
+  const shareReferralLink = () => {
+    const link = referral?.referralLink || "https://t.me/aikinhbac_bot?startapp";
+    const shareText = "Mua tài khoản AI, Spotify chính chủ tự động 24/7 tại AI Kinh Bắc — có Thẻ Bảo Hành điện tử minh bạch!";
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(shareText)}`;
+    if (webApp?.openTelegramLink) {
+      webApp.openTelegramLink(shareUrl);
+    } else {
+      window.open(shareUrl, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const openBotSupport = () => {
+    const url = "https://t.me/aikinhbac_bot";
+    if (webApp?.openTelegramLink) {
+      webApp.openTelegramLink(url);
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const displayName = user
+    ? [user.first_name, user.last_name].filter(Boolean).join(" ")
+    : "Khách hàng";
+
+  return (
+    <div className="app-shell">
+      {toast && <div className="toast">{toast}</div>}
+
+      {/* Top Header */}
+      <header className="top-header">
+        <div className="top-header-inner">
+          <div className="brand">
+            <div className="brand-mark">AI</div>
+            <div>
+              <div className="brand-title">AI KINH BẮC</div>
+              <div className="brand-subtitle">
+                {isInsideTelegram ? `Xin chào, ${displayName}` : "Telegram Mini App • Live API"}
+              </div>
+            </div>
+          </div>
+
+          <nav className="desktop-nav" aria-label="Điều hướng chính">
+            <button
+              className={`desktop-nav-btn ${activeTab === "shop" ? "active" : ""}`}
+              onClick={() => setActiveTab("shop")}
+            >
+              <Store size={15} /> Cửa hàng
+            </button>
+            <button
+              className={`desktop-nav-btn ${activeTab === "orders" ? "active" : ""}`}
+              onClick={() => setActiveTab("orders")}
+            >
+              <ClipboardList size={15} /> Đơn hàng ({orderHistory.length})
+            </button>
+            <button
+              className={`desktop-nav-btn ${activeTab === "account" ? "active" : ""}`}
+              onClick={() => setActiveTab("account")}
+            >
+              <User size={15} /> Tài khoản &amp; Ví
+            </button>
+          </nav>
+
+          <div className="header-actions">
+            <button
+              className="icon-btn"
+              aria-label="Thông báo"
+              onClick={() => {
+                haptic("light");
+                setIsNotifOpen(true);
+                void fetchNotifications();
+              }}
+              title="Thông báo từ AI Kinh Bắc"
+            >
+              <Bell size={18} color={unreadCount > 0 ? "#4ade80" : undefined} />
+              {unreadCount > 0 && <span className="cart-badge">{unreadCount}</span>}
+            </button>
+            <button
+              className="icon-btn"
+              aria-label="Làm mới dữ liệu kho"
+              onClick={() => {
+                fetchLiveData(false, true);
+                fetchBalance();
+                fetchNotifications();
+              }}
+              title="Đồng bộ kho hàng mới nhất"
+            >
+              <RefreshCw
+                size={18}
+                color="#4ade80"
+                style={isLoadingCatalog ? { animation: "spin 1s linear infinite" } : undefined}
+              />
+            </button>
+            <button
+              className="icon-btn"
+              aria-label="Hỗ trợ qua Telegram"
+              onClick={openBotSupport}
+              title="Chat với @aikinhbac_bot"
+            >
+              <MessageCircle size={19} color="#4ade80" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="main-content">
+        {activeTab === "shop" && (
+          <>
+            {/* Search */}
+            <div className="search-wrap">
+              <Search size={18} className="search-icon" />
+              <input
+                type="text"
+                className="search-input"
+                placeholder="Tìm gói nâng cấp, tài khoản AI, Spotify, VPN..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  className="search-clear"
+                  aria-label="Xóa tìm kiếm"
+                  onClick={() => setSearchQuery("")}
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+
+            {/* Live Social Proof & Trust Strip */}
+            <div
+              className="panel-card"
+              style={{
+                padding: "10px 14px",
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                borderColor: "var(--border-strong)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+                <ShieldCheck size={16} color="#00e676" style={{ flexShrink: 0 }} />
+                {recentOrders.length > 0 ? (
+                  <span>
+                    <strong style={{ color: "var(--green-bright)" }}>
+                      {recentOrders[tickerIdx]?.buyer}
+                    </strong>{" "}
+                    vừa mua <strong>{recentOrders[tickerIdx]?.productName}</strong> •{" "}
+                    <span style={{ color: "var(--text-muted)" }}>
+                      {recentOrders[tickerIdx]?.time}
+                    </span>
+                  </span>
+                ) : (
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    <strong style={{ color: "var(--green-bright)" }}>Cam kết AI Kinh Bắc:</strong>{" "}
+                    Giao tự động sau chuyển khoản • Bảo hành điện tử đếm ngược từng ngày
+                  </span>
+                )}
+              </div>
+              <button
+                className="status-chip"
+                style={{ flexShrink: 0 }}
+                onClick={openBotSupport}
+              >
+                CSKH 1-1
+              </button>
+            </div>
+
+            {/* Categories */}
+            <div className="category-strip no-scrollbar">
+              <button
+                className={`cat-pill ${selectedCategory === "ALL" ? "active" : ""}`}
+                onClick={() => {
+                  haptic("light");
+                  setSelectedCategory("ALL");
+                }}
+              >
+                Tất cả ({products.length})
+              </button>
+              {activeCategories.map((cat) => (
+                <button
+                  key={cat.id}
+                  className={`cat-pill ${selectedCategory === cat.id ? "active" : ""}`}
+                  onClick={() => {
+                    haptic("light");
+                    setSelectedCategory(cat.id);
+                  }}
+                >
+                  {cat.name} {cat.productCount > 0 ? `(${cat.productCount})` : ""}
+                </button>
+              ))}
+            </div>
+
+            {/* Product List */}
+            <section>
+              <div className="section-head">
+                <h2 className="section-title">Sản phẩm đang mở bán</h2>
+                <span className="section-count">{filteredProducts.length} sản phẩm</span>
+              </div>
+
+              {isLoadingCatalog ? (
+                <div
+                  className="panel-card"
+                  style={{ alignItems: "center", padding: "36px 16px" }}
+                >
+                  <Loader2 size={28} color="#4ade80" />
+                  <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                    Đang tải danh mục trực tiếp từ nguồn...
+                  </p>
+                </div>
+              ) : catalogError ? (
+                <div
+                  className="panel-card"
+                  style={{
+                    borderColor: "rgba(239,68,68,0.4)",
+                    alignItems: "center",
+                    padding: "28px 16px",
+                  }}
+                >
+                  <AlertCircle size={28} color="#ef4444" />
+                  <p style={{ fontSize: 14, fontWeight: 700 }}>{catalogError}</p>
+                  <button className="btn-secondary" onClick={() => fetchLiveData(false)}>
+                    Thử tải lại
+                  </button>
+                </div>
+              ) : filteredProducts.length === 0 ? (
+                <div
+                  className="panel-card"
+                  style={{ textAlign: "center", padding: "32px 16px" }}
+                >
+                  <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>
+                    Chưa có sản phẩm nào phù hợp.
+                  </p>
+                </div>
+              ) : (
+                <div className="product-grid">
+                  {filteredProducts.map((product) => {
+                    const warranty = formatWarranty(product.warrantyPolicy);
+                    const inStock = product.available == null || product.available > 0;
+                    return (
+                      <article key={product.id} className="product-card">
+                        <div
+                          className="product-visual"
+                          style={{
+                            background:
+                              "linear-gradient(135deg, #0d2b1b 0%, #07110c 100%)",
+                          }}
+                          onClick={() => openProductSheet(product)}
+                        >
+                          {warranty && <span className="product-badge">{warranty}</span>}
+                          <ProductIcon iconKey={mapIconKey(product)} size={46} />
+                        </div>
+
+                        <div className="product-body">
+                          <span className="product-cat">
+                            {product.categoryPath?.join(" / ") || product.category || "Sản phẩm số"}
+                          </span>
+                          <h3
+                            className="product-name"
+                            onClick={() => openProductSheet(product)}
+                          >
+                            {product.name}
+                          </h3>
+                          <div className="product-rating">
+                            <PackageCheck size={12} color="#4ade80" />
+                            <span>
+                              {product.available != null
+                                ? `Còn ${product.available} suất`
+                                : "Sẵn hàng"}
+                            </span>
+                          </div>
+
+                          <div className="product-footer">
+                            <div>
+                              <div className="price-now">{formatVnd(product.price)}</div>
+                              <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                                {formatDeliveryMode(product.deliveryMode)}
+                              </div>
+                            </div>
+                            <button
+                              className="add-btn"
+                              disabled={!inStock}
+                              aria-label={`Mua ${product.name}`}
+                              onClick={() => openProductSheet(product)}
+                            >
+                              <ShoppingBag size={17} strokeWidth={2.4} />
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {activeTab === "orders" && (
+          <section style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            {/* Live Order Lookup by Code */}
+            <div className="panel-card">
+              <strong style={{ fontSize: 15 }}>Tra cứu đơn hàng theo mã (Live API)</strong>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  type="text"
+                  className="search-input"
+                  style={{ paddingLeft: 14, height: 44 }}
+                  placeholder="Nhập mã đơn (vd: SRC-20260427-ABCD)"
+                  value={lookupCode}
+                  onChange={(e) => setLookupCode(e.target.value)}
+                />
+                <button
+                  className="btn-secondary"
+                  disabled={isLookingUp}
+                  onClick={handleLookupOrder}
+                >
+                  {isLookingUp ? "Đang tìm..." : "Tra cứu"}
+                </button>
+              </div>
+              {lookupError && (
+                <p style={{ fontSize: 12.5, color: "#f87171" }}>{lookupError}</p>
+              )}
+              {lookupResult && (
+                <div
+                  style={{
+                    background: "var(--bg-base)",
+                    border: "1px solid var(--border-strong)",
+                    borderRadius: 12,
+                    padding: 12,
+                    fontSize: 13,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <strong>Mã đơn: {lookupResult.orderCode || lookupCode}</strong>
+                    <span className="status-chip">{lookupResult.status || "OK"}</span>
+                  </div>
+                  {lookupResult.deliveredText && (
+                    <pre
+                      style={{
+                        whiteSpace: "pre-wrap",
+                        fontSize: 12,
+                        color: "var(--green-bright)",
+                        background: "#0a1710",
+                        padding: 10,
+                        borderRadius: 8,
+                      }}
+                    >
+                      {lookupResult.deliveredText}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Session Order History */}
+            <div className="section-head" style={{ marginBottom: 0 }}>
+              <h2 className="section-title">Đơn hàng đã mua của bạn</h2>
+              <span className="section-count">{orderHistory.length} đơn</span>
+            </div>
+
+            {orderHistory.length > 0 && (
+              <div className="search-wrap">
+                <Search size={17} className="search-icon" />
+                <input
+                  type="text"
+                  className="search-input"
+                  placeholder="Tìm trong đơn đã mua (mã đơn, sản phẩm, email)..."
+                  value={orderSearchQuery}
+                  onChange={(e) => setOrderSearchQuery(e.target.value)}
+                />
+                {orderSearchQuery && (
+                  <button
+                    className="search-clear"
+                    aria-label="Xóa tìm kiếm đơn"
+                    onClick={() => setOrderSearchQuery("")}
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {orderHistory.length === 0 ? (
+              <div className="panel-card" style={{ alignItems: "center", padding: "32px 16px" }}>
+                <ClipboardList size={36} color="#4ade80" />
+                <p style={{ fontSize: 14, fontWeight: 700 }}>Bạn chưa có đơn hàng nào</p>
+                <button
+                  className="btn-primary"
+                  style={{ maxWidth: 200, marginTop: 4 }}
+                  onClick={() => setActiveTab("shop")}
+                >
+                  Xem sản phẩm
+                </button>
+              </div>
+            ) : (
+              orderHistory
+                .filter((item) => {
+                  const q = orderSearchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    item.orderCode.toLowerCase().includes(q) ||
+                    item.productName.toLowerCase().includes(q) ||
+                    (item.customerEmail ?? "").toLowerCase().includes(q) ||
+                    (item.deliveredText ?? "").toLowerCase().includes(q)
+                  );
+                })
+                .map((item) => {
+                const totalDays = item.warrantyDays ?? 30;
+                const remDays = item.remainingDays ?? totalDays;
+                const pct = Math.max(0, Math.min(100, Math.round((remDays / totalDays) * 100)));
+                const isClaimingThis = claimingOrderCode === item.orderCode;
+
+                return (
+                  <div key={item.orderCode} className="panel-card" style={{ gap: 12 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <strong>#{item.orderCode}</strong>
+                      <span className="status-chip">{item.status}</span>
+                    </div>
+                    <div style={{ fontSize: 14, fontWeight: 700 }}>
+                      {item.quantity}x {item.productName}
+                    </div>
+
+                    {/* Digital Warranty Card */}
+                    <div
+                      style={{
+                        background: "linear-gradient(135deg, #0b2015 0%, #07100b 100%)",
+                        border: "1px solid var(--border-strong)",
+                        borderRadius: 12,
+                        padding: 12,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          fontSize: 12,
+                        }}
+                      >
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            color: "var(--green-bright)",
+                            fontWeight: 700,
+                          }}
+                        >
+                          <ShieldCheck size={14} /> Thẻ Bảo Hành Điện Tử
+                        </span>
+                        <strong style={{ color: remDays > 0 ? "var(--green-neon)" : "#f87171" }}>
+                          Còn {remDays}/{totalDays} ngày
+                        </strong>
+                      </div>
+
+                      <div
+                        style={{
+                          height: 6,
+                          borderRadius: 99,
+                          background: "rgba(255,255,255,0.08)",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            height: "100%",
+                            background: "linear-gradient(90deg, #10b981, #00e676)",
+                          }}
+                        />
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          fontSize: 11.5,
+                          color: "var(--text-secondary)",
+                          flexWrap: "wrap",
+                          gap: 6,
+                        }}
+                      >
+                        <span>
+                          Giá trị bảo vệ:{" "}
+                          <strong>{formatVnd(item.warrantyRefundValue ?? item.totalAmount)}</strong>
+                        </span>
+                        {remDays > 0 && (
+                          <button
+                            className="btn-secondary"
+                            style={{ height: 28, padding: "0 10px", fontSize: 11.5 }}
+                            onClick={() => {
+                              setClaimingOrderCode(isClaimingThis ? null : item.orderCode);
+                              setClaimReason("");
+                            }}
+                          >
+                            <ShieldAlert size={13} color="#4ade80" /> Yêu cầu bảo hành
+                          </button>
+                        )}
+                      </div>
+
+                      {isClaimingThis && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+                          <textarea
+                            rows={2}
+                            className="search-input"
+                            style={{ height: "auto", padding: "8px 10px", fontSize: 12.5 }}
+                            placeholder="Mô tả lỗi bạn đang gặp (vd: tài khoản bị mất Premium)..."
+                            value={claimReason}
+                            onChange={(e) => setClaimReason(e.target.value)}
+                          />
+                          <button
+                            className="btn-primary"
+                            style={{ height: 36, fontSize: 12.5 }}
+                            disabled={isSubmittingClaim}
+                            onClick={() => handleSubmitWarrantyClaim(item)}
+                          >
+                            <Send size={13} />
+                            {isSubmittingClaim ? "Đang gửi tới Admin..." : "Gửi yêu cầu bảo hành ngay"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {item.customerEmail && (
+                      <div
+                        style={{
+                          background: "#08120c",
+                          padding: 10,
+                          borderRadius: 10,
+                          border: "1px solid var(--border-subtle)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 6,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            fontSize: 11.5,
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          <span>Tài khoản nâng cấp đã gửi:</span>
+                          <button
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                              color: "var(--green-bright)",
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                            }}
+                            onClick={() => copyText(item.customerEmail || "")}
+                          >
+                            <Copy size={12} /> Sao chép
+                          </button>
+                        </div>
+                        <pre
+                          style={{
+                            whiteSpace: "pre-wrap",
+                            fontSize: 12,
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {item.customerEmail}
+                        </pre>
+                      </div>
+                    )}
+
+                    {item.deliveredText && (
+                      <div
+                        style={{
+                          background: "#08120c",
+                          padding: 10,
+                          borderRadius: 10,
+                          border: "1px solid var(--border-strong)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 6,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            fontSize: 11.5,
+                            color: "var(--green-bright)",
+                            fontWeight: 700,
+                          }}
+                        >
+                          <span>Thông tin tài khoản / Bàn giao:</span>
+                          <button
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                              color: "var(--green-neon)",
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                            }}
+                            onClick={() => copyText(item.deliveredText || "")}
+                          >
+                            <Copy size={12} /> Sao chép
+                          </button>
+                        </div>
+                        <pre
+                          style={{
+                            whiteSpace: "pre-wrap",
+                            fontSize: 12,
+                            color: "var(--green-bright)",
+                          }}
+                        >
+                          {item.deliveredText}
+                        </pre>
+                      </div>
+                    )}
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontSize: 14,
+                        borderTop: "1px solid var(--border-subtle)",
+                        paddingTop: 8,
+                      }}
+                    >
+                      <span style={{ color: "var(--text-muted)", fontSize: 12 }}>
+                        {item.createdAt}
+                      </span>
+                      <strong style={{ color: "var(--green-neon)" }}>
+                        {formatVnd(item.totalAmount)}
+                      </strong>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </section>
+        )}
+
+        {activeTab === "account" && (
+          <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div className="panel-card">
+              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                <div className="brand-mark" style={{ width: 52, height: 52, fontSize: 20 }}>
+                  {displayName.charAt(0).toUpperCase()}
+                </div>
+                <div>
+                  <h2 style={{ fontSize: 17, fontWeight: 800 }}>{displayName}</h2>
+                  <p style={{ fontSize: 13, color: "var(--green-bright)" }}>
+                    {user?.username ? `@${user.username}` : "Kết nối API Altivox"}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Referral Program Card */}
+            <div
+              className="panel-card"
+              style={{
+                background: "linear-gradient(135deg, #0d2618 0%, #09130d 100%)",
+                borderColor: "var(--border-strong)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <Gift size={19} color="#00e676" />
+                  <strong style={{ fontSize: 15 }}>Mời bạn bè — Nhận ngay 10.000₫</strong>
+                </div>
+                <span className="status-chip">REFERRAL</span>
+              </div>
+              <p style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+                Chia sẻ link giới thiệu của bạn. Khi bạn bè mua đơn đầu tiên thành công, bạn nhận
+                ngay <strong>+10.000₫</strong> vào Ví Điểm Thưởng!
+              </p>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 10,
+                }}
+              >
+                <div className="hero-stat-box">
+                  <div className="hero-stat-value">{referral?.referralCount ?? 0}</div>
+                  <div className="hero-stat-label">Bạn bè đã mời</div>
+                </div>
+                <div className="hero-stat-box">
+                  <div className="hero-stat-value">
+                    {formatVnd(referral?.rewardBalance ?? 0)}
+                  </div>
+                  <div className="hero-stat-label">Ví điểm thưởng</div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  className="btn-secondary"
+                  style={{ flex: 1 }}
+                  onClick={() =>
+                    copyText(referral?.referralLink || "https://t.me/aikinhbac_bot?startapp")
+                  }
+                >
+                  <Copy size={15} /> Sao chép link
+                </button>
+                <button
+                  className="btn-primary"
+                  style={{ flex: 1, height: 44 }}
+                  onClick={shareReferralLink}
+                >
+                  <Share2 size={15} /> Mời qua Telegram
+                </button>
+              </div>
+            </div>
+
+            {/* Source Wallet Card */}
+            <div className="panel-card">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <Wallet size={18} color="#4ade80" />
+                  <strong style={{ fontSize: 15 }}>Ví nguồn Altivox</strong>
+                </div>
+                <span className="status-chip">
+                  {balance?.success ? "ĐÃ KẾT NỐI" : "CHƯA RÕ"}
+                </span>
+              </div>
+              <div style={{ fontSize: 26, fontWeight: 800, color: "var(--green-neon)" }}>
+                {balance ? formatVnd(balance.balance) : "..."}
+              </div>
+              <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                Connection ID: {balance?.connectionId || "Chưa khởi tạo"}
+              </p>
+              {balance && balance.balance === 0 && (
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: "#fbbf24",
+                    background: "rgba(245,158,11,0.1)",
+                    border: "1px solid rgba(245,158,11,0.3)",
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                  }}
+                >
+                  Số dư ví nguồn hiện là 0₫. Hãy nạp tiền vào ví tại bot nguồn trước khi tạo đơn
+                  thật.
+                </div>
+              )}
+              <button
+                className="btn-secondary"
+                disabled={isConnecting}
+                onClick={handleConnectBot}
+              >
+                <Link2 size={16} />
+                {isConnecting ? "Đang đồng bộ..." : "Đồng bộ kết nối @aikinhbac_bot"}
+              </button>
+            </div>
+
+            <div className="panel-card">
+              <strong style={{ fontSize: 15 }}>Hỗ trợ trực tiếp</strong>
+              <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+                Nhắn trực tiếp cho @aikinhbac_bot để được hỗ trợ bảo hành, nạp tiền hoặc kiểm tra
+                đơn hàng.
+              </p>
+              <button className="btn-primary" onClick={openBotSupport}>
+                <MessageCircle size={18} /> Nhắn @aikinhbac_bot
+              </button>
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Mobile Bottom Nav */}
+      <nav className="bottom-nav" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
+        <button
+          className={`bottom-nav-item ${activeTab === "shop" ? "active" : ""}`}
+          onClick={() => setActiveTab("shop")}
+        >
+          <Store size={20} />
+          <span>Cửa hàng</span>
+        </button>
+        <button
+          className={`bottom-nav-item ${activeTab === "orders" ? "active" : ""}`}
+          onClick={() => setActiveTab("orders")}
+        >
+          <ClipboardList size={20} />
+          <span>Đơn hàng</span>
+        </button>
+        <button
+          className={`bottom-nav-item ${activeTab === "account" ? "active" : ""}`}
+          onClick={() => setActiveTab("account")}
+        >
+          <User size={20} />
+          <span>Ví &amp; Bot</span>
+        </button>
+      </nav>
+
+      {/* Notifications Drawer */}
+      {isNotifOpen && (
+        <div className="overlay" onClick={() => setIsNotifOpen(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-header">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Bell size={17} color="#4ade80" />
+                <strong style={{ fontSize: 15 }}>
+                  Thông báo {unreadCount > 0 ? `(${unreadCount} chưa đọc)` : ""}
+                </strong>
+              </div>
+              <button
+                className="icon-btn"
+                style={{ width: 34, height: 34 }}
+                onClick={() => setIsNotifOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="sheet-body">
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    className={`cat-pill ${notifFilter === "ALL" ? "active" : ""}`}
+                    style={{ padding: "6px 12px", fontSize: 12 }}
+                    onClick={() => setNotifFilter("ALL")}
+                  >
+                    Tất cả ({notifications.length})
+                  </button>
+                  <button
+                    className={`cat-pill ${notifFilter === "UNREAD" ? "active" : ""}`}
+                    style={{ padding: "6px 12px", fontSize: 12 }}
+                    onClick={() => setNotifFilter("UNREAD")}
+                  >
+                    Chưa đọc ({unreadCount})
+                  </button>
+                </div>
+
+                {unreadCount > 0 && (
+                  <button
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: "var(--green-bright)",
+                    }}
+                    onClick={markAllNotificationsRead}
+                  >
+                    <CheckCheck size={14} /> Đọc tất cả
+                  </button>
+                )}
+              </div>
+
+              {notifications.filter((n) => (notifFilter === "UNREAD" ? !n.isRead : true))
+                .length === 0 ? (
+                <div style={{ textAlign: "center", padding: "32px 12px" }}>
+                  <Bell size={34} color="#4ade80" style={{ margin: "0 auto 8px", opacity: 0.7 }} />
+                  <p style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
+                    {notifFilter === "UNREAD"
+                      ? "Bạn đã đọc hết tất cả thông báo!"
+                      : "Chưa có thông báo nào từ shop."}
+                  </p>
+                </div>
+              ) : (
+                notifications
+                  .filter((n) => (notifFilter === "UNREAD" ? !n.isRead : true))
+                  .map((n) => {
+                    const isRestockCard =
+                      n.type === "RESTOCK" &&
+                      n.metadata &&
+                      (n.metadata.productName ||
+                        n.metadata.addedQty !== undefined ||
+                        n.metadata.stockQty !== undefined);
+                    const typeLabel =
+                      n.type === "RESTOCK"
+                        ? "Hàng về"
+                        : n.type === "PROMO"
+                          ? "Ưu đãi"
+                          : n.type === "SYSTEM"
+                            ? "Hệ thống"
+                            : "Thông báo Shop";
+                    return (
+                      <div
+                        key={n.id}
+                        className="panel-card"
+                        style={{
+                          gap: 10,
+                          opacity: n.isRead ? 0.78 : 1,
+                          borderColor: n.isRead ? "var(--border-subtle)" : "var(--border-strong)",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: 8,
+                          }}
+                        >
+                          <span className="status-chip" style={{ fontSize: 10.5 }}>
+                            {!n.isRead && (
+                              <span
+                                style={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: "50%",
+                                  background: "var(--green-neon)",
+                                  display: "inline-block",
+                                }}
+                              />
+                            )}
+                            {typeLabel}
+                          </span>
+                          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                            {new Date(n.createdAt).toLocaleTimeString("vi-VN", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}{" "}
+                            • {new Date(n.createdAt).toLocaleDateString("vi-VN")}
+                          </span>
+                        </div>
+
+                        {isRestockCard && n.metadata ? (
+                          <>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 8,
+                                fontSize: 15,
+                                fontWeight: 800,
+                              }}
+                            >
+                              <Sparkles size={16} color="#22c55e" style={{ flexShrink: 0 }} />
+                              <span>{n.metadata.productName || n.title}</span>
+                            </div>
+
+                            <div
+                              style={{
+                                display: "grid",
+                                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                                gap: 8,
+                              }}
+                            >
+                              <div className="hero-stat-box" style={{ minWidth: 0, padding: "8px 10px" }}>
+                                <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                                  Thêm mới
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: 14,
+                                    fontWeight: 800,
+                                    color: "var(--green-bright)",
+                                    marginTop: 2,
+                                  }}
+                                >
+                                  +{n.metadata.addedQty ?? 1}
+                                </div>
+                              </div>
+
+                              <div className="hero-stat-box" style={{ minWidth: 0, padding: "8px 10px" }}>
+                                <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                                  Tồn kho
+                                </div>
+                                <div style={{ fontSize: 14, fontWeight: 800, marginTop: 2 }}>
+                                  {n.metadata.stockQty !== undefined
+                                    ? new Intl.NumberFormat("vi-VN").format(n.metadata.stockQty)
+                                    : "Sẵn hàng"}
+                                </div>
+                              </div>
+
+                              <div
+                                className="hero-stat-box"
+                                style={{
+                                  minWidth: 0,
+                                  padding: "8px 10px",
+                                  borderColor: "var(--border-strong)",
+                                }}
+                              >
+                                <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                                  Giá bán
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: 13.5,
+                                    fontWeight: 800,
+                                    color: "var(--green-neon)",
+                                    marginTop: 2,
+                                  }}
+                                >
+                                  {n.metadata.priceVnd ? formatVnd(n.metadata.priceVnd) : "Xem giá"}
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              className="btn-primary"
+                              style={{ height: 40, fontSize: 13.5 }}
+                              onClick={() => handleBuyFromNotification(n)}
+                            >
+                              <ShoppingBag size={16} /> Mua ngay
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <strong style={{ fontSize: 14 }}>{n.title}</strong>
+                            <p
+                              style={{
+                                fontSize: 13,
+                                color: "var(--text-secondary)",
+                                lineHeight: 1.5,
+                                whiteSpace: "pre-line",
+                              }}
+                            >
+                              {n.body}
+                            </p>
+                          </>
+                        )}
+
+                        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                          <button
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              color: n.isRead ? "var(--text-muted)" : "var(--green-bright)",
+                            }}
+                            onClick={() => toggleNotificationRead(n)}
+                          >
+                            {n.isRead ? "Đánh dấu chưa đọc" : "Đánh dấu đã đọc"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Product Detail & Instant Order Bottom Sheet */}
+      {selectedProduct && (
+        <div className="overlay" onClick={() => setSelectedProduct(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-header">
+              <strong style={{ fontSize: 15 }}>
+                {orderResult
+                  ? "Kết quả đơn hàng"
+                  : paymentSession
+                    ? "Quét mã VietQR để thanh toán"
+                    : selectedProduct.category || "Chi tiết sản phẩm"}
+              </strong>
+              <button
+                className="icon-btn"
+                style={{ width: 34, height: 34 }}
+                onClick={() => setSelectedProduct(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="sheet-body">
+              {orderResult ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12, textAlign: "center" }}>
+                  {orderResult.success ? (
+                    <>
+                      <CheckCircle2 size={50} color="#00e676" style={{ margin: "0 auto" }} />
+                      <h3 style={{ fontSize: 19, fontWeight: 800 }}>
+                        Thanh toán &amp; tạo đơn thành công!
+                      </h3>
+                      <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                        Mã đơn nguồn:{" "}
+                        <strong style={{ color: "var(--green-neon)" }}>
+                          {orderResult.orderCode}
+                        </strong>
+                      </p>
+                      {orderResult.deliveredText && (
+                        <div style={{ textAlign: "left" }}>
+                          <pre
+                            style={{
+                              whiteSpace: "pre-wrap",
+                              fontSize: 12.5,
+                              color: "var(--green-bright)",
+                              background: "#08140d",
+                              border: "1px solid var(--border-strong)",
+                              padding: 12,
+                              borderRadius: 12,
+                            }}
+                          >
+                            {orderResult.deliveredText}
+                          </pre>
+                          <button
+                            className="btn-secondary"
+                            style={{ width: "100%", marginTop: 8 }}
+                            onClick={() => copyText(orderResult.deliveredText || "")}
+                          >
+                            <Copy size={15} /> Sao chép thông tin bàn giao
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle size={48} color="#f59e0b" style={{ margin: "0 auto" }} />
+                      <h3 style={{ fontSize: 18, fontWeight: 800 }}>
+                        Đã nhận thanh toán — Đơn nguồn cần kiểm tra
+                      </h3>
+                      <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                        Mã thanh toán: <strong>{paymentSession?.description}</strong>
+                      </p>
+                      <div
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: 10,
+                          background: "rgba(245,158,11,0.12)",
+                          border: "1px solid rgba(245,158,11,0.35)",
+                          color: "#fcd34d",
+                          fontSize: 12.5,
+                          textAlign: "left",
+                        }}
+                      >
+                        {orderResult.message || "Không thể gọi nguồn hàng tự động."}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : paymentSession ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 14, alignItems: "center" }}>
+                  <div
+                    style={{
+                      background: "#ffffff",
+                      padding: 14,
+                      borderRadius: 18,
+                      border: "3px solid var(--green-primary)",
+                      boxShadow: "var(--shadow-glow)",
+                    }}
+                  >
+                    {paymentSession.qrDataUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={paymentSession.qrDataUrl}
+                        alt="VietQR thanh toán payOS"
+                        width={220}
+                        height={220}
+                        style={{ display: "block", borderRadius: 8 }}
+                      />
+                    ) : (
+                      <QrCode size={180} color="#060908" />
+                    )}
+                  </div>
+
+                  <div className="status-chip">
+                    <Loader2 size={13} />
+                    {isCheckingPayment
+                      ? "Đang kiểm tra giao dịch..."
+                      : "Tự động ghi nhận ngay khi chuyển khoản thành công"}
+                  </div>
+
+                  <div className="panel-card" style={{ width: "100%", gap: 10 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                      <span style={{ color: "var(--text-secondary)" }}>Số tiền</span>
+                      <strong style={{ color: "var(--green-neon)", fontSize: 16 }}>
+                        {formatVnd(paymentSession.amount)}
+                      </strong>
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        fontSize: 13,
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ color: "var(--text-secondary)" }}>Nội dung CK</span>
+                      <button
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          color: "var(--green-bright)",
+                          fontWeight: 800,
+                        }}
+                        onClick={() => copyText(paymentSession.description)}
+                      >
+                        {paymentSession.description} <Copy size={13} />
+                      </button>
+                    </div>
+
+                    {paymentSession.accountNumber && (
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          fontSize: 13,
+                        }}
+                      >
+                        <span style={{ color: "var(--text-secondary)" }}>Số tài khoản</span>
+                        <button
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            fontWeight: 700,
+                          }}
+                          onClick={() => copyText(paymentSession.accountNumber || "")}
+                        >
+                          {paymentSession.accountNumber} <Copy size={13} />
+                        </button>
+                      </div>
+                    )}
+
+                    {paymentSession.accountName && (
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                        <span style={{ color: "var(--text-secondary)" }}>Chủ tài khoản</span>
+                        <strong>{paymentSession.accountName}</strong>
+                      </div>
+                    )}
+                  </div>
+
+                  {orderError && (
+                    <div
+                      style={{
+                        width: "100%",
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 8,
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        background: "rgba(239, 68, 68, 0.12)",
+                        border: "1px solid rgba(239, 68, 68, 0.35)",
+                        color: "#fca5a5",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>{orderError}</span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <h3 style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.3 }}>
+                      {selectedProduct.name}
+                    </h3>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        marginTop: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span style={{ fontSize: 22, fontWeight: 800, color: "var(--green-neon)" }}>
+                        {formatVnd(selectedProduct.price)}
+                      </span>
+                      {formatWarranty(selectedProduct.warrantyPolicy) && (
+                        <span className="status-chip">
+                          <ShieldCheck size={12} />{" "}
+                          {formatWarranty(selectedProduct.warrantyPolicy)}
+                        </span>
+                      )}
+                      {selectedProduct.available != null && (
+                        <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                          Còn {selectedProduct.available} suất
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {selectedProduct.description && (
+                    <div
+                      style={{
+                        whiteSpace: "pre-line",
+                        fontSize: 13,
+                        color: "var(--text-secondary)",
+                        lineHeight: 1.55,
+                        background: "var(--bg-card)",
+                        padding: 12,
+                        borderRadius: 12,
+                        border: "1px solid var(--border-subtle)",
+                      }}
+                    >
+                      {selectedProduct.description}
+                    </div>
+                  )}
+
+                  {/* Quantity */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <span style={{ fontSize: 13, fontWeight: 700 }}>Số lượng</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <button
+                        className="icon-btn"
+                        style={{ width: 34, height: 34 }}
+                        onClick={() => setOrderQty((q) => Math.max(1, q - 1))}
+                      >
+                        <Minus size={15} />
+                      </button>
+                      <strong style={{ minWidth: 24, textAlign: "center" }}>{orderQty}</strong>
+                      <button
+                        className="icon-btn"
+                        style={{ width: 34, height: 34 }}
+                        onClick={() =>
+                          setOrderQty((q) =>
+                            selectedProduct.available
+                              ? Math.min(selectedProduct.available, q + 1)
+                              : q + 1
+                          )
+                        }
+                      >
+                        <Plus size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Account / Email input for upgrade products */}
+                  {needsAccountInput(selectedProduct) && (
+                    <div className="field">
+                      <label>
+                        Thông tin tài khoản / Email cần nâng cấp * (nhập đủ {orderQty} dòng)
+                      </label>
+                      <textarea
+                        rows={Math.max(2, orderQty)}
+                        value={customerEmail}
+                        onChange={(e) => setCustomerEmail(e.target.value)}
+                        placeholder={
+                          selectedProduct.isUpgradeAccount
+                            ? "user1@gmail.com:matkhau1\nuser2@gmail.com:matkhau2"
+                            : "user1@gmail.com"
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {orderError && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 8,
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        background: "rgba(239, 68, 68, 0.12)",
+                        border: "1px solid rgba(239, 68, 68, 0.35)",
+                        color: "#fca5a5",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>{orderError}</span>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="sheet-footer">
+              {orderResult ? (
+                <button
+                  className="btn-primary"
+                  onClick={() => {
+                    setSelectedProduct(null);
+                    setActiveTab("orders");
+                  }}
+                >
+                  Xem lịch sử đơn hàng
+                </button>
+              ) : paymentSession ? (
+                <div style={{ display: "flex", gap: 10 }}>
+                  {paymentSession.checkoutUrl && (
+                    <a
+                      href={paymentSession.checkoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-secondary"
+                      style={{ textDecoration: "none" }}
+                    >
+                      <ExternalLink size={15} /> payOS
+                    </a>
+                  )}
+                  <button
+                    className="btn-primary"
+                    disabled={isCheckingPayment}
+                    onClick={() =>
+                      checkPaymentNow(paymentSession, selectedProduct, orderQty)
+                    }
+                  >
+                    {isCheckingPayment ? "Đang kiểm tra..." : "Tôi đã chuyển khoản"}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  className="btn-primary"
+                  disabled={isOrdering}
+                  onClick={handleCreatePayOsQr}
+                >
+                  <QrCode size={18} />
+                  {isOrdering
+                    ? "Đang tạo mã QR payOS..."
+                    : `Thanh toán VietQR • ${formatVnd(selectedProduct.price * orderQty)}`}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
