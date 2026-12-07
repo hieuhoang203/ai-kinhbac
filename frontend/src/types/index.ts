@@ -120,6 +120,25 @@ export interface AppNotification {
   createdAt: string;
 }
 
+export interface WalletWithdrawalItem {
+  id: number;
+  requestCode: string;
+  amount: number;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  adminNote?: string | null;
+  createdAt: string;
+  processedAt?: string | null;
+}
+
+export interface WalletState {
+  minWithdraw: number;
+  rewardBalance: number;
+  referralCount: number;
+  qrImageUrl: string | null;
+  bankNote: string;
+  withdrawals: WalletWithdrawalItem[];
+}
+
 export interface PayOsPaymentSession {
   success: boolean;
   orderCode: number;

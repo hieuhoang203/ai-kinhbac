@@ -112,15 +112,24 @@ export async function getPricingConfigAsync(forceRefresh = false): Promise<Prici
 
     const overridesRes = await dbQuery<{
       product_id: string;
-      override_price: string;
-    }>("SELECT product_id, override_price FROM product_pricing WHERE override_price IS NOT NULL");
+      override_price: string | null;
+      image_url: string | null;
+    }>(
+      "SELECT product_id, override_price, image_url FROM product_pricing WHERE override_price IS NOT NULL OR image_url IS NOT NULL"
+    );
 
     if (settingsRes && settingsRes.rows.length > 0) {
       const row = settingsRes.rows[0];
       const overrides: Record<string, number> = {};
+      const images: Record<string, string> = {};
       if (overridesRes) {
         for (const r of overridesRes.rows) {
-          overrides[r.product_id] = Number(r.override_price);
+          if (r.override_price !== null) {
+            overrides[r.product_id] = Number(r.override_price);
+          }
+          if (r.image_url) {
+            images[r.product_id] = r.image_url;
+          }
         }
       }
       const config: PricingConfig = {
@@ -128,12 +137,12 @@ export async function getPricingConfigAsync(forceRefresh = false): Promise<Prici
         markupFixed: Number(row.markup_fixed),
         roundStep: Number(row.round_step),
         overrides,
+        images,
         updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
       };
       globalThis.__aishopPricingConfig = config;
-  globalThis.__aishopPricingFetchedAt = Date.now();
-  await redisSetJson(REDIS_PRICING_KEY, config, REDIS_PRICING_TTL_SEC);
       globalThis.__aishopPricingFetchedAt = Date.now();
+      await redisSetJson(REDIS_PRICING_KEY, config, REDIS_PRICING_TTL_SEC);
       return config;
     }
   } catch (err) {

@@ -12,6 +12,7 @@ import {
   Copy,
   CreditCard,
   Download,
+  Image as ImageIcon,
   Lock,
   LogOut,
   Plus,
@@ -24,10 +25,45 @@ import {
   Tag,
   Trash2,
   TrendingUp,
+  Upload,
+  Users,
+  Wallet,
+  XCircle,
 } from "lucide-react";
 import { formatVnd } from "@/lib/format";
 
-type AdminTab = "pricing" | "orders" | "transactions" | "notifications";
+type AdminTab = "pricing" | "orders" | "transactions" | "notifications" | "withdrawals";
+
+interface AdminWithdrawalRow {
+  id: number;
+  request_code: string;
+  telegram_user_id: string | number;
+  telegram_username: string | null;
+  customer_name: string | null;
+  amount: string | number;
+  qr_image_url: string;
+  bank_note: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  admin_note: string | null;
+  created_at: string;
+  processed_at: string | null;
+  current_balance: string | number;
+  referral_count: number;
+  total_orders: number;
+}
+
+interface AdminCustomerQrRow {
+  telegram_user_id: string | number;
+  telegram_username: string | null;
+  full_name: string | null;
+  total_orders: number;
+  total_spent: string | number;
+  referral_count: number;
+  reward_balance: string | number;
+  qr_image_url: string | null;
+  bank_note: string | null;
+  last_seen_at: string;
+}
 
 interface AdminNotificationRow {
   id: number;
@@ -48,6 +84,7 @@ interface AdminPricingProduct {
   overridePrice: number | null;
   sellingPrice: number;
   profit: number;
+  imageUrl?: string | null;
 }
 
 interface PricingConfig {
@@ -55,6 +92,7 @@ interface PricingConfig {
   markupFixed: number;
   roundStep: number;
   overrides: Record<string, number>;
+  images?: Record<string, string>;
   updatedAt?: string;
 }
 
@@ -138,6 +176,8 @@ export default function AdminPricingPage() {
   const [markupFixed, setMarkupFixed] = useState<number>(0);
   const [roundStep, setRoundStep] = useState<number>(1000);
   const [overrideInputs, setOverrideInputs] = useState<Record<string, string>>({});
+  const [imageInputs, setImageInputs] = useState<Record<string, string>>({});
+  const [uploadingProductId, setUploadingProductId] = useState<string | null>(null);
 
   // Orders & Transactions state
   const [summary, setSummary] = useState<AdminSummary | null>(null);
@@ -159,6 +199,12 @@ export default function AdminPricingPage() {
   const [restockStockQty, setRestockStockQty] = useState("");
   const [restockPriceVnd, setRestockPriceVnd] = useState("");
   const [isCreatingNotif, setIsCreatingNotif] = useState(false);
+
+  // Withdrawals & Customer QR state
+  const [withdrawals, setWithdrawals] = useState<AdminWithdrawalRow[]>([]);
+  const [customersWithQr, setCustomersWithQr] = useState<AdminCustomerQrRow[]>([]);
+  const [processingWdId, setProcessingWdId] = useState<number | null>(null);
+  const [wdNotes, setWdNotes] = useState<Record<number, string>>({});
 
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -182,10 +228,11 @@ export default function AdminPricingPage() {
     setLoadError(null);
     try {
       const headers = getAuthHeaders();
-      const [pricingRes, ordersRes, notifsRes] = await Promise.all([
+      const [pricingRes, ordersRes, notifsRes, wdRes] = await Promise.all([
         fetch("/api/admin/pricing", { cache: "no-store", headers }),
         fetch("/api/admin/orders", { cache: "no-store", headers }),
         fetch("/api/admin/notifications", { cache: "no-store", headers }),
+        fetch("/api/admin/withdrawals", { cache: "no-store", headers }),
       ]);
 
       if (pricingRes.status === 401 || ordersRes.status === 401) {
@@ -209,6 +256,7 @@ export default function AdminPricingPage() {
             map[id] = String(val);
           }
           setOverrideInputs(map);
+          setImageInputs(pricingJson.config.images || {});
         }
         setProducts(pricingJson.products || []);
       } else {
@@ -239,6 +287,16 @@ export default function AdminPricingPage() {
       };
       if (notifsRes.ok && notifsJson.success) {
         setNotifications(notifsJson.notifications ?? []);
+      }
+
+      const wdJson = (await wdRes.json()) as {
+        success?: boolean;
+        withdrawals?: AdminWithdrawalRow[];
+        customers?: AdminCustomerQrRow[];
+      };
+      if (wdRes.ok && wdJson.success) {
+        setWithdrawals(wdJson.withdrawals ?? []);
+        setCustomersWithQr(wdJson.customers ?? []);
       }
 
       setAuthenticated(true);
@@ -330,10 +388,47 @@ export default function AdminPricingPage() {
     return out;
   }, [overrideInputs]);
 
+  const handleUploadProductImage = async (productId: string, file: File) => {
+    setUploadingProductId(productId);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("productId", productId);
+
+      const res = await fetch("/api/admin/upload", {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: formData,
+      });
+
+      const json = (await res.json()) as {
+        success?: boolean;
+        url?: string;
+        message?: string;
+      };
+
+      if (!res.ok || !json.success || !json.url) {
+        showToast(json.message || "Upload ảnh lên Cloudinary thất bại");
+        return;
+      }
+
+      setImageInputs((prev) => ({ ...prev, [productId]: json.url! }));
+      showToast("Đã tải ảnh lên Cloudinary (ai-store)! Nhấn 'Lưu bảng giá' để áp dụng.");
+    } catch {
+      showToast("Lỗi kết nối khi upload ảnh lên Cloudinary");
+    } finally {
+      setUploadingProductId(null);
+    }
+  };
+
   const handleSave = async () => {
     setIsSaving(true);
     try {
       const overrides = buildOverridesObject();
+      const images: Record<string, string> = {};
+      for (const [id, url] of Object.entries(imageInputs)) {
+        if (url.trim()) images[id] = url.trim();
+      }
       const res = await fetch("/api/admin/pricing", {
         method: "PUT",
         headers: {
@@ -345,6 +440,7 @@ export default function AdminPricingPage() {
           markupFixed,
           roundStep,
           overrides,
+          images,
         }),
       });
       const json = (await res.json()) as {
@@ -485,6 +581,42 @@ export default function AdminPricingPage() {
       }
     } catch {
       showToast("Không thể xóa thông báo");
+    }
+  };
+
+  const handleProcessWithdrawal = async (
+    id: number,
+    action: "APPROVE" | "REJECT"
+  ) => {
+    setProcessingWdId(id);
+    try {
+      const res = await fetch("/api/admin/withdrawals", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          id,
+          action,
+          adminNote: wdNotes[id] || undefined,
+        }),
+      });
+      const json = (await res.json()) as { success?: boolean; message?: string };
+      if (!res.ok || !json.success) {
+        showToast(json.message || "Xử lý yêu cầu rút tiền thất bại");
+        return;
+      }
+      showToast(
+        action === "APPROVE"
+          ? "Đã xác nhận chuyển khoản & gửi thông báo Telegram tới khách!"
+          : "Đã từ chối & tự động hoàn tiền về ví khách!"
+      );
+      await loadAllAdminData();
+    } catch {
+      showToast("Lỗi kết nối khi xử lý yêu cầu rút tiền");
+    } finally {
+      setProcessingWdId(null);
     }
   };
 
@@ -775,6 +907,17 @@ export default function AdminPricingPage() {
           >
             <Bell size={14} /> Thông báo ({notifications.length})
           </button>
+          <button
+            className={`cat-pill ${activeTab === "withdrawals" ? "active" : ""}`}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            onClick={() => {
+              setActiveTab("withdrawals");
+              setSearchQuery("");
+            }}
+          >
+            <Wallet size={14} /> Rút tiền &amp; QR (
+            {withdrawals.filter((w) => w.status === "PENDING").length} chờ)
+          </button>
         </div>
 
         {/* Search */}
@@ -1028,6 +1171,101 @@ export default function AdminPricingPage() {
                             {formatVnd(effectivePrice)}
                           </div>
                         </div>
+                      </div>
+
+                      {/* Custom Product Image Row */}
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 10,
+                          flexWrap: "wrap",
+                          borderTop: "1px solid var(--border-subtle)",
+                          paddingTop: 10,
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: 52,
+                            height: 40,
+                            borderRadius: 8,
+                            overflow: "hidden",
+                            background: "var(--bg-base)",
+                            border: "1px solid var(--border-subtle)",
+                            display: "grid",
+                            placeItems: "center",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {imageInputs[p.id] ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={imageInputs[p.id]}
+                              alt={p.name}
+                              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                            />
+                          ) : (
+                            <ImageIcon size={18} color="#4ade80" />
+                          )}
+                        </div>
+
+                        <input
+                          type="text"
+                          className="search-input"
+                          style={{ flex: 1, minWidth: 180, height: 38, paddingLeft: 12, fontSize: 12.5 }}
+                          placeholder="Dán link ảnh sản phẩm (https://...) hoặc bấm Tải ảnh lên"
+                          value={
+                            (imageInputs[p.id] || "").startsWith("data:image/")
+                              ? "[Ảnh đã tải lên từ máy]"
+                              : imageInputs[p.id] || ""
+                          }
+                          onChange={(e) =>
+                            setImageInputs((prev) => ({ ...prev, [p.id]: e.target.value }))
+                          }
+                        />
+
+                        <label
+                          className="btn-secondary"
+                          style={{
+                            height: 38,
+                            padding: "0 12px",
+                            fontSize: 12,
+                            cursor: uploadingProductId === p.id ? "wait" : "pointer",
+                            opacity: uploadingProductId === p.id ? 0.65 : 1,
+                          }}
+                        >
+                          <Upload size={14} />{" "}
+                          {uploadingProductId === p.id ? "Đang tải..." : "Tải ảnh"}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={uploadingProductId === p.id}
+                            style={{ display: "none" }}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) void handleUploadProductImage(p.id, file);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+
+                        {imageInputs[p.id] && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ width: 38, height: 38 }}
+                            title="Xóa ảnh (dùng lại icon mặc định)"
+                            onClick={() =>
+                              setImageInputs((prev) => {
+                                const next = { ...prev };
+                                delete next[p.id];
+                                return next;
+                              })
+                            }
+                          >
+                            <Trash2 size={14} color="#f87171" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1596,6 +1834,263 @@ export default function AdminPricingPage() {
                   </span>
                 </div>
               ))
+            )}
+          </section>
+        )}
+        {/* TAB 5: WITHDRAWALS & CUSTOMER QR */}
+        {activeTab === "withdrawals" && (
+          <section style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <div className="section-head" style={{ marginBottom: 0 }}>
+              <h2 className="section-title">
+                Yêu cầu rút tiền thưởng ({withdrawals.length})
+              </h2>
+              <span className="section-count">
+                {withdrawals.filter((w) => w.status === "PENDING").length} lệnh đang chờ duyệt
+              </span>
+            </div>
+
+            {withdrawals.length === 0 ? (
+              <div className="panel-card" style={{ textAlign: "center", padding: 32 }}>
+                <p style={{ color: "var(--text-secondary)", fontSize: 13.5 }}>
+                  Chưa có yêu cầu rút tiền nào từ khách hàng.
+                </p>
+              </div>
+            ) : (
+              withdrawals.map((w) => (
+                <div
+                  key={w.id}
+                  className="panel-card"
+                  style={{
+                    gap: 12,
+                    borderColor:
+                      w.status === "PENDING"
+                        ? "var(--border-strong)"
+                        : "var(--border-subtle)",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: 8,
+                    }}
+                  >
+                    <div>
+                      <strong style={{ fontSize: 15 }}>#{w.request_code}</strong> •{" "}
+                      <strong style={{ fontSize: 18, color: "var(--green-neon)" }}>
+                        {formatVnd(Number(w.amount))}
+                      </strong>
+                    </div>
+                    <span
+                      className="status-chip"
+                      style={
+                        w.status === "REJECTED"
+                          ? {
+                              background: "rgba(239,68,68,0.14)",
+                              color: "#f87171",
+                              borderColor: "rgba(239,68,68,0.35)",
+                            }
+                          : w.status === "PENDING"
+                            ? {
+                                background: "rgba(245,158,11,0.14)",
+                                color: "#fbbf24",
+                                borderColor: "rgba(245,158,11,0.35)",
+                              }
+                            : undefined
+                      }
+                    >
+                      {w.status === "APPROVED"
+                        ? "ĐÃ CHUYỂN KHOẢN"
+                        : w.status === "REJECTED"
+                          ? "ĐÃ TỪ CHỐI & HOÀN VÍ"
+                          : "CHỜ DUYỆT"}
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: 16,
+                      flexWrap: "wrap",
+                      alignItems: "flex-start",
+                    }}
+                  >
+                    {/* Large scannable QR card for Admin */}
+                    <div
+                      style={{
+                        width: 190,
+                        height: 190,
+                        borderRadius: 14,
+                        background: "#ffffff",
+                        padding: 8,
+                        border: "2px solid var(--green-primary)",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={w.qr_image_url}
+                        alt={`QR của ${w.customer_name || w.telegram_user_id}`}
+                        style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                      />
+                    </div>
+
+                    <div
+                      style={{
+                        flex: 1,
+                        minWidth: 220,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                        fontSize: 13,
+                      }}
+                    >
+                      <div>
+                        Khách hàng:{" "}
+                        <strong>{w.customer_name || "Khách hàng"}</strong> (
+                        {w.telegram_username ? `@${w.telegram_username}` : "Không có username"})
+                      </div>
+                      <div style={{ color: "var(--text-secondary)" }}>
+                        Tele ID: <strong>{w.telegram_user_id}</strong> • Đã mời:{" "}
+                        <strong>{w.referral_count}</strong> bạn • Số dư còn lại:{" "}
+                        <strong>{formatVnd(Number(w.current_balance))}</strong>
+                      </div>
+                      {w.bank_note && (
+                        <div style={{ color: "var(--green-bright)" }}>
+                          Ghi chú ngân hàng: <strong>{w.bank_note}</strong>
+                        </div>
+                      )}
+                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                        Tạo lúc: {formatDateTime(w.created_at)}
+                        {w.processed_at ? ` • Xử lý: ${formatDateTime(w.processed_at)}` : ""}
+                      </div>
+
+                      {w.status === "PENDING" && (
+                        <>
+                          <input
+                            type="text"
+                            className="search-input"
+                            style={{ height: 38, paddingLeft: 12, fontSize: 12.5 }}
+                            placeholder="Ghi chú chuyển khoản hoặc lý do từ chối (tùy chọn)..."
+                            value={wdNotes[w.id] || ""}
+                            onChange={(e) =>
+                              setWdNotes((prev) => ({ ...prev, [w.id]: e.target.value }))
+                            }
+                          />
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                            <button
+                              className="btn-primary"
+                              style={{ flex: 1, height: 42, minWidth: 180 }}
+                              disabled={processingWdId === w.id}
+                              onClick={() => handleProcessWithdrawal(w.id, "APPROVE")}
+                            >
+                              <CheckCircle2 size={16} />
+                              {processingWdId === w.id
+                                ? "Đang xử lý..."
+                                : "Đã chuyển khoản thành công"}
+                            </button>
+                            <button
+                              className="btn-secondary"
+                              style={{
+                                height: 42,
+                                borderColor: "rgba(239,68,68,0.4)",
+                                color: "#fca5a5",
+                              }}
+                              disabled={processingWdId === w.id}
+                              onClick={() => handleProcessWithdrawal(w.id, "REJECT")}
+                            >
+                              <XCircle size={15} /> Từ chối &amp; Hoàn ví
+                            </button>
+                          </div>
+                        </>
+                      )}
+
+                      {w.admin_note && w.status !== "PENDING" && (
+                        <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                          Ghi chú Admin: {w.admin_note}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+
+            {/* Customers & Saved QR Directory */}
+            <div className="section-head" style={{ marginTop: 8, marginBottom: 0 }}>
+              <h2 className="section-title" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <Users size={17} color="#4ade80" /> Danh sách Khách hàng &amp; Mã QR ({customersWithQr.length})
+              </h2>
+            </div>
+
+            {customersWithQr.length === 0 ? (
+              <div className="panel-card" style={{ textAlign: "center", padding: 28 }}>
+                <p style={{ color: "var(--text-secondary)", fontSize: 13 }}>
+                  Chưa có khách hàng nào được lưu.
+                </p>
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                  gap: 12,
+                }}
+              >
+                {customersWithQr.map((c) => (
+                  <div key={String(c.telegram_user_id)} className="panel-card" style={{ gap: 10 }}>
+                    <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                      <div
+                        style={{
+                          width: 64,
+                          height: 64,
+                          borderRadius: 10,
+                          background: c.qr_image_url ? "#ffffff" : "var(--bg-base)",
+                          border: "1px solid var(--border-subtle)",
+                          overflow: "hidden",
+                          display: "grid",
+                          placeItems: "center",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {c.qr_image_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={c.qr_image_url}
+                            alt="QR khách"
+                            style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                          />
+                        ) : (
+                          <span style={{ fontSize: 10, color: "var(--text-muted)" }}>Chưa QR</span>
+                        )}
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <strong style={{ fontSize: 14 }}>
+                          {c.full_name || "Khách hàng"}
+                        </strong>
+                        <div style={{ fontSize: 12, color: "var(--green-bright)" }}>
+                          {c.telegram_username ? `@${c.telegram_username}` : "—"} • ID:{" "}
+                          {c.telegram_user_id}
+                        </div>
+                        <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                          Ví thưởng:{" "}
+                          <strong style={{ color: "var(--green-neon)" }}>
+                            {formatVnd(Number(c.reward_balance))}
+                          </strong>{" "}
+                          • Mời: {c.referral_count}
+                        </div>
+                      </div>
+                    </div>
+                    {c.bank_note && (
+                      <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                        Ngân hàng: {c.bank_note}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </section>
         )}

@@ -398,32 +398,41 @@ export async function fulfillAltivoxOrderOnce(
             [buyerId, Number(row.total_amount)]
           );
 
-          // Reward referrer (+10,000 VND) on buyer's first completed order
-          const buyerRes = await dbQuery<{
-            total_orders: number;
-            referred_by: string | null;
-          }>(
-            `SELECT total_orders, referred_by FROM customers WHERE telegram_user_id = $1`,
-            [buyerId]
-          );
-          const buyerInfo = buyerRes?.rows[0];
-          if (buyerInfo && buyerInfo.total_orders === 1 && buyerInfo.referred_by) {
-            const referrerId = Number(buyerInfo.referred_by);
-            await dbQuery(
-              `UPDATE customers
-               SET referral_count = referral_count + 1,
-                   reward_balance = reward_balance + 10000
-               WHERE telegram_user_id = $1`,
-              [referrerId]
+          // Reward referrer (+10,000 VND) on buyer's first qualifying paid order (>= 50,000 VND)
+          const MIN_REFERRAL_ORDER_VND = 50_000;
+          if (Number(row.total_amount) >= MIN_REFERRAL_ORDER_VND) {
+            const buyerRes = await dbQuery<{
+              referred_by: string | null;
+              already_rewarded: boolean;
+            }>(
+              `SELECT c.referred_by,
+                      EXISTS (
+                        SELECT 1 FROM orders o
+                        WHERE o.telegram_user_id = $1 AND o.referral_rewarded = TRUE
+                      ) AS already_rewarded
+               FROM customers c
+               WHERE c.telegram_user_id = $1`,
+              [buyerId]
             );
-            await dbQuery(
-              `UPDATE orders SET referrer_id = $2, referral_rewarded = TRUE WHERE payos_order_code = $1`,
-              [orderCode, referrerId]
-            );
-            void sendTelegramText(
-              referrerId,
-              `Chúc mừng! Bạn bè bạn giới thiệu vừa mua đơn đầu tiên thành công.\nBạn vừa được cộng +10.000đ vào Ví Điểm Thưởng AI Kinh Bắc!`
-            );
+            const buyerInfo = buyerRes?.rows[0];
+            if (buyerInfo && buyerInfo.referred_by && !buyerInfo.already_rewarded) {
+              const referrerId = Number(buyerInfo.referred_by);
+              await dbQuery(
+                `UPDATE customers
+                 SET referral_count = referral_count + 1,
+                     reward_balance = reward_balance + 10000
+                 WHERE telegram_user_id = $1`,
+                [referrerId]
+              );
+              await dbQuery(
+                `UPDATE orders SET referrer_id = $2, referral_rewarded = TRUE WHERE payos_order_code = $1`,
+                [orderCode, referrerId]
+              );
+              void sendTelegramText(
+                referrerId,
+                `Chúc mừng! Bạn bè bạn giới thiệu vừa mua đơn hàng từ 50.000đ thành công.\nBạn vừa được cộng +10.000đ vào Ví Điểm Thưởng AI Kinh Bắc!`
+              );
+            }
           }
         }
 

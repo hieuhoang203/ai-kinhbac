@@ -26,6 +26,7 @@ import {
   ShoppingBag,
   Sparkles,
   Store,
+  Upload,
   User,
   Wallet,
   X,
@@ -45,6 +46,7 @@ import type {
   SourceCategory,
   SourceOrderResponse,
   SourceProduct,
+  WalletState,
 } from "@/types";
 
 type ActiveTab = "shop" | "orders" | "account";
@@ -136,8 +138,13 @@ export function MiniAppStore({
   // Connect bot state
   const [isConnecting, setIsConnecting] = useState(false);
 
-  // Growth & Trust states: Referral, Social Proof, 1-Tap Warranty Claim
+  // Growth & Trust states: Referral, Wallet QR & Cashout, Social Proof, 1-Tap Warranty Claim
   const [referral, setReferral] = useState<ReferralInfo | null>(null);
+  const [wallet, setWallet] = useState<WalletState | null>(null);
+  const [bankNoteInput, setBankNoteInput] = useState("");
+  const [isUploadingQr, setIsUploadingQr] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState("");
+  const [isWithdrawing, setIsWithdrawing] = useState(false);
   const [recentOrders, setRecentOrders] = useState<RecentPublicOrder[]>([]);
   const [tickerIdx, setTickerIdx] = useState(0);
   const [claimingOrderCode, setClaimingOrderCode] = useState<string | null>(null);
@@ -207,9 +214,31 @@ export function MiniAppStore({
     void fetchBalance();
   }, [fetchLiveData, fetchBalance, initialProducts.length]);
 
-  // Load persisted customer order history from PostgreSQL when Telegram user is available
+  const fetchWallet = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const res = await fetch(`/api/wallet?telegramUserId=${user.id}`, { cache: "no-store" });
+      const d = (await res.json()) as { success?: boolean } & Partial<WalletState>;
+      if (res.ok && d.success) {
+        setWallet({
+          minWithdraw: d.minWithdraw ?? 50000,
+          rewardBalance: d.rewardBalance ?? 0,
+          referralCount: d.referralCount ?? 0,
+          qrImageUrl: d.qrImageUrl ?? null,
+          bankNote: d.bankNote ?? "",
+          withdrawals: d.withdrawals ?? [],
+        });
+        setBankNoteInput(d.bankNote ?? "");
+      }
+    } catch {
+      // ignore
+    }
+  }, [user?.id]);
+
+  // Load persisted customer order history, referral & wallet from PostgreSQL
   useEffect(() => {
     if (!user?.id) return;
+    void fetchWallet();
     fetch(`/api/orders?telegramUserId=${user.id}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((d: { success?: boolean; orders?: LocalOrderHistoryItem[] }) => {
@@ -702,6 +731,87 @@ export function MiniAppStore({
     }
   };
 
+  const handleUploadUserQr = async (file: File) => {
+    if (!user?.id) {
+      showToast("Vui lòng mở Mini App trong Telegram để tải mã QR");
+      return;
+    }
+    setIsUploadingQr(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("telegramUserId", String(user.id));
+      formData.append("telegramUsername", user.username || "");
+      formData.append("fullName", displayName);
+      formData.append("bankNote", bankNoteInput.trim());
+
+      const res = await fetch("/api/wallet/qr", {
+        method: "POST",
+        body: formData,
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        qrImageUrl?: string;
+        message?: string;
+      };
+      if (!res.ok || !json.success) {
+        showToast(json.message || "Không thể tải mã QR lên");
+        return;
+      }
+      hapticSuccess();
+      showToast("Đã lưu mã QR nhận tiền của bạn!");
+      await fetchWallet();
+    } catch {
+      showToast("Lỗi kết nối khi tải mã QR");
+    } finally {
+      setIsUploadingQr(false);
+    }
+  };
+
+  const handleRequestWithdraw = async () => {
+    if (!user?.id) {
+      showToast("Vui lòng mở Mini App trong Telegram để rút tiền");
+      return;
+    }
+    const amt = Math.round(Number(withdrawAmount || 0));
+    const minW = wallet?.minWithdraw ?? 50000;
+    if (!Number.isFinite(amt) || amt < minW) {
+      showToast(`Số tiền rút tối thiểu là ${formatVnd(minW)}`);
+      return;
+    }
+    if (!wallet?.qrImageUrl) {
+      showToast("Vui lòng tải ảnh mã QR ngân hàng của bạn lên trước");
+      return;
+    }
+
+    setIsWithdrawing(true);
+    try {
+      const res = await fetch("/api/wallet/withdraw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          telegramUserId: user.id,
+          telegramUsername: user.username,
+          customerName: displayName,
+          amount: amt,
+        }),
+      });
+      const json = (await res.json()) as { success?: boolean; message?: string };
+      if (!res.ok || !json.success) {
+        showToast(json.message || "Gửi yêu cầu rút tiền thất bại");
+        return;
+      }
+      hapticSuccess();
+      setWithdrawAmount("");
+      showToast(json.message || "Đã gửi yêu cầu rút tiền tới Admin!");
+      await fetchWallet();
+    } catch {
+      showToast("Lỗi kết nối khi gửi yêu cầu rút tiền");
+    } finally {
+      setIsWithdrawing(false);
+    }
+  };
+
   const openBotSupport = () => {
     const url = "https://t.me/aikinhbac_bot";
     if (webApp?.openTelegramLink) {
@@ -938,11 +1048,26 @@ export function MiniAppStore({
                           style={{
                             background:
                               "linear-gradient(135deg, #0d2b1b 0%, #07110c 100%)",
+                            padding: product.imageUrl ? 0 : 16,
                           }}
                           onClick={() => openProductSheet(product)}
                         >
+                          {product.imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={product.imageUrl}
+                              alt={product.name}
+                              style={{
+                                width: "100%",
+                                height: "100%",
+                                objectFit: "cover",
+                                display: "block",
+                              }}
+                            />
+                          ) : (
+                            <ProductIcon iconKey={mapIconKey(product)} size={46} />
+                          )}
                           {warranty && <span className="product-badge">{warranty}</span>}
-                          <ProductIcon iconKey={mapIconKey(product)} size={46} />
                         </div>
 
                         <div className="product-body">
@@ -1382,8 +1507,9 @@ export function MiniAppStore({
                 <span className="status-chip">REFERRAL</span>
               </div>
               <p style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
-                Chia sẻ link giới thiệu của bạn. Khi bạn bè mua đơn đầu tiên thành công, bạn nhận
-                ngay <strong>+10.000₫</strong> vào Ví Điểm Thưởng!
+                Chia sẻ link giới thiệu của bạn. Khi bạn bè mua đơn đầu tiên từ{" "}
+                <strong>50.000₫</strong> thành công, bạn nhận ngay <strong>+10.000₫</strong> vào
+                Ví Điểm Thưởng!
               </p>
 
               <div
@@ -1399,7 +1525,7 @@ export function MiniAppStore({
                 </div>
                 <div className="hero-stat-box">
                   <div className="hero-stat-value">
-                    {formatVnd(referral?.rewardBalance ?? 0)}
+                    {formatVnd(wallet?.rewardBalance ?? referral?.rewardBalance ?? 0)}
                   </div>
                   <div className="hero-stat-label">Ví điểm thưởng</div>
                 </div>
@@ -1425,46 +1551,196 @@ export function MiniAppStore({
               </div>
             </div>
 
-            {/* Source Wallet Card */}
-            <div className="panel-card">
+            {/* User Bank QR & Cashout Card */}
+            <div className="panel-card" style={{ gap: 14 }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <Wallet size={18} color="#4ade80" />
-                  <strong style={{ fontSize: 15 }}>Ví nguồn Altivox</strong>
+                  <strong style={{ fontSize: 15 }}>Rút tiền thưởng về ngân hàng</strong>
                 </div>
-                <span className="status-chip">
-                  {balance?.success ? "ĐÃ KẾT NỐI" : "CHƯA RÕ"}
-                </span>
+                <span className="status-chip">Tối thiểu 50.000₫</span>
               </div>
-              <div style={{ fontSize: 26, fontWeight: 800, color: "var(--green-neon)" }}>
-                {balance ? formatVnd(balance.balance) : "..."}
-              </div>
-              <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                Connection ID: {balance?.connectionId || "Chưa khởi tạo"}
-              </p>
-              {balance && balance.balance === 0 && (
+
+              {/* Step 1: User Bank QR Upload */}
+              <div
+                style={{
+                  display: "flex",
+                  gap: 12,
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  padding: 12,
+                  borderRadius: 12,
+                  background: "var(--bg-base)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
                 <div
                   style={{
-                    fontSize: 12.5,
-                    color: "#fbbf24",
-                    background: "rgba(245,158,11,0.1)",
-                    border: "1px solid rgba(245,158,11,0.3)",
-                    padding: "10px 12px",
-                    borderRadius: 10,
+                    width: 82,
+                    height: 82,
+                    borderRadius: 12,
+                    background: wallet?.qrImageUrl ? "#ffffff" : "var(--bg-card)",
+                    border: "1px solid var(--border-strong)",
+                    overflow: "hidden",
+                    display: "grid",
+                    placeItems: "center",
+                    flexShrink: 0,
                   }}
                 >
-                  Số dư ví nguồn hiện là 0₫. Hãy nạp tiền vào ví tại bot nguồn trước khi tạo đơn
-                  thật.
+                  {wallet?.qrImageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={wallet.qrImageUrl}
+                      alt="Mã QR nhận tiền của bạn"
+                      style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                    />
+                  ) : (
+                    <QrCode size={32} color="#4ade80" />
+                  )}
+                </div>
+
+                <div style={{ flex: 1, minWidth: 170, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>
+                    {wallet?.qrImageUrl ? "Mã QR nhận tiền đã lưu" : "Chưa tải mã QR ngân hàng"}
+                  </div>
+                  <input
+                    type="text"
+                    className="search-input"
+                    style={{ height: 36, paddingLeft: 10, fontSize: 12 }}
+                    placeholder="Ghi chú (vd: MB Bank - NGUYEN VAN A)"
+                    value={bankNoteInput}
+                    onChange={(e) => setBankNoteInput(e.target.value)}
+                  />
+                  <label
+                    className="btn-secondary"
+                    style={{
+                      height: 36,
+                      fontSize: 12,
+                      cursor: isUploadingQr ? "wait" : "pointer",
+                      opacity: isUploadingQr ? 0.65 : 1,
+                    }}
+                  >
+                    <Upload size={14} />
+                    {isUploadingQr
+                      ? "Đang tải mã QR lên..."
+                      : wallet?.qrImageUrl
+                        ? "Đổi ảnh mã QR"
+                        : "Tải ảnh mã QR ngân hàng"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={isUploadingQr}
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) void handleUploadUserQr(file);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Step 2: Withdraw Amount Form */}
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  type="number"
+                  min={50000}
+                  step={10000}
+                  className="search-input"
+                  style={{ paddingLeft: 14, height: 44 }}
+                  placeholder="Nhập số tiền muốn rút (từ 50.000₫)"
+                  value={withdrawAmount}
+                  onChange={(e) => setWithdrawAmount(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ flexShrink: 0 }}
+                  onClick={() =>
+                    setWithdrawAmount(
+                      String(wallet?.rewardBalance ?? referral?.rewardBalance ?? 0)
+                    )
+                  }
+                >
+                  Rút hết
+                </button>
+              </div>
+
+              <button
+                className="btn-primary"
+                disabled={isWithdrawing}
+                onClick={handleRequestWithdraw}
+              >
+                <Wallet size={17} />
+                {isWithdrawing ? "Đang gửi yêu cầu..." : "Gửi yêu cầu rút tiền"}
+              </button>
+
+              {/* Withdrawal History */}
+              {wallet && wallet.withdrawals.length > 0 && (
+                <div
+                  style={{
+                    borderTop: "1px solid var(--border-subtle)",
+                    paddingTop: 10,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <strong style={{ fontSize: 13 }}>Lịch sử rút tiền của bạn</strong>
+                  {wallet.withdrawals.map((w) => (
+                    <div
+                      key={w.id}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "8px 10px",
+                        borderRadius: 10,
+                        background: "var(--bg-base)",
+                        border: "1px solid var(--border-subtle)",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <div>
+                        <strong>#{w.requestCode}</strong> •{" "}
+                        <strong style={{ color: "var(--green-neon)" }}>
+                          {formatVnd(w.amount)}
+                        </strong>
+                        <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                          {w.createdAt}
+                          {w.adminNote ? ` • ${w.adminNote}` : ""}
+                        </div>
+                      </div>
+                      <span
+                        className="status-chip"
+                        style={
+                          w.status === "REJECTED"
+                            ? {
+                                background: "rgba(239,68,68,0.14)",
+                                color: "#f87171",
+                                borderColor: "rgba(239,68,68,0.35)",
+                              }
+                            : w.status === "PENDING"
+                              ? {
+                                  background: "rgba(245,158,11,0.14)",
+                                  color: "#fbbf24",
+                                  borderColor: "rgba(245,158,11,0.35)",
+                                }
+                              : undefined
+                        }
+                      >
+                        {w.status === "APPROVED"
+                          ? "Đã chuyển khoản"
+                          : w.status === "REJECTED"
+                            ? "Từ chối (Đã hoàn ví)"
+                            : "Chờ Admin duyệt"}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
-              <button
-                className="btn-secondary"
-                disabled={isConnecting}
-                onClick={handleConnectBot}
-              >
-                <Link2 size={16} />
-                {isConnecting ? "Đang đồng bộ..." : "Đồng bộ kết nối @aikinhbac_bot"}
-              </button>
             </div>
 
             <div className="panel-card">
@@ -1961,6 +2237,24 @@ export function MiniAppStore({
                 </div>
               ) : (
                 <>
+                  {selectedProduct.imageUrl && (
+                    <div
+                      style={{
+                        borderRadius: 14,
+                        overflow: "hidden",
+                        border: "1px solid var(--border-strong)",
+                        aspectRatio: "16 / 9",
+                        background: "#07110c",
+                      }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={selectedProduct.imageUrl}
+                        alt={selectedProduct.name}
+                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                      />
+                    </div>
+                  )}
                   <div>
                     <h3 style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.3 }}>
                       {selectedProduct.name}
