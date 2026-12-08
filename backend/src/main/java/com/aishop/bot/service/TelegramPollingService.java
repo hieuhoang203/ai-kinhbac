@@ -15,7 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
-@ConditionalOnProperty(name = "app.telegram.mode", havingValue = "polling", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.telegram.mode", havingValue = "polling", matchIfMissing = false)
 public class TelegramPollingService {
 
     private static final Logger log = LoggerFactory.getLogger(TelegramPollingService.class);

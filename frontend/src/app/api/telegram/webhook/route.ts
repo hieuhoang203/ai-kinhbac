@@ -63,7 +63,16 @@ export async function POST(req: NextRequest) {
   const userId = message.from?.id ? Number(message.from.id) : undefined;
   const firstName = String(message.from?.first_name || "bạn");
   const command = message.text.trim().split(/\s+/)[0].toLowerCase();
-  const baseUrl = MINI_APP_URL.replace(/\/+$/, "");
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+  const requestOrigin = host ? `https://${host}` : "";
+  const configuredUrl = MINI_APP_URL.replace(/\/+$/, "");
+  // If env still points to an expired trycloudflare tunnel or localhost, use the live request domain
+  const baseUrl =
+    configuredUrl &&
+    !configuredUrl.includes("trycloudflare.com") &&
+    !configuredUrl.includes("localhost")
+      ? configuredUrl
+      : requestOrigin || configuredUrl;
 
   if (command === "/start") {
     await sendTelegramMessage(

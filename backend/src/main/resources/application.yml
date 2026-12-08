@@ -24,7 +24,7 @@ app:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   telegram:
-    mode: ${TELEGRAM_BOT_MODE:polling}
+    mode: ${TELEGRAM_BOT_MODE:webhook}
     bot-username: ${TELEGRAM_BOT_USERNAME:}
     bot-token: ${TELEGRAM_BOT_TOKEN:}
     webhook-url: ${TELEGRAM_WEBHOOK_URL:}
