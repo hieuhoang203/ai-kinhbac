@@ -15,6 +15,10 @@ export async function POST(req: NextRequest) {
     }
 
     const orderCode = Number(data.orderCode || 0);
+    // payOS dashboard sends orderCode = 123 when clicking "Confirm Webhook URL"
+    if (orderCode === 123) {
+      return NextResponse.json({ success: true, verified: true, orderCode });
+    }
     if (payload.code === "00" && orderCode > 0) {
       const fulfillment = await fulfillAltivoxOrderOnce(orderCode, null, payload);
       return NextResponse.json({ success: true, orderCode, fulfillment });
