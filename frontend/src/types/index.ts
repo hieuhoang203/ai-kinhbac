@@ -6,12 +6,15 @@ export interface ApiResponse<T> {
 
 export interface SourceCategory {
   id: string;
+  slug?: string;
   name: string;
   parentId?: string | null;
   parentName?: string | null;
   path: string[];
   description?: string | null;
   icon?: string | null;
+  imageUrl?: string | null;
+  minPrice?: number | null;
   position: number;
   productCount: number;
 }
@@ -28,6 +31,7 @@ export interface SourceProduct {
   price: number;
   available?: number | null;
   categoryId?: string | null;
+  categorySlug?: string | null;
   category?: string | null;
   categoryName?: string | null;
   parentCategoryId?: string | null;

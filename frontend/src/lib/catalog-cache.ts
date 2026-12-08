@@ -1,4 +1,9 @@
 import {
+  ensureCategoriesExistAsync,
+  getCategoriesMapAsync,
+  normalizeCategorySlug,
+} from "@/lib/categories";
+import {
   applyMarkupToCatalog,
   getPricingConfigAsync,
   syncCatalogProductsToDb,
@@ -120,21 +125,107 @@ export async function getPricedCatalogCached(
   categories: SourceCategory[];
   products: SourceProduct[];
 }> {
-  const [raw, config] = await Promise.all([
+  const [raw, config, categoriesMap] = await Promise.all([
     getRawCatalogCached(forceRefresh),
     overrideConfig ? Promise.resolve(overrideConfig) : getPricingConfigAsync(),
+    getCategoriesMapAsync(forceRefresh),
   ]);
 
   if (!raw) {
     return { success: false, categories: [], products: [] };
   }
 
-  return applyMarkupToCatalog(
+  const priced = applyMarkupToCatalog(
     raw as unknown as Record<string, unknown>,
     config
   ) as unknown as {
     success: boolean;
     categories: SourceCategory[];
     products: SourceProduct[];
+  };
+
+  // Auto-register any newly discovered upstream categories in background
+  const discoveredNames = Array.from(
+    new Set(
+      priced.products
+        .map((p) => String(p.category || p.categoryName || "").trim())
+        .filter(Boolean)
+    )
+  );
+  void ensureCategoriesExistAsync(discoveredNames);
+
+  // Enrich products with categorySlug & inherit category imageUrl if product has no custom image
+  const grouped = new Map<
+    string,
+    {
+      slug: string;
+      name: string;
+      description: string | null;
+      imageUrl: string | null;
+      sortOrder: number;
+      productCount: number;
+      minPrice: number | null;
+    }
+  >();
+
+  const enrichedProducts: SourceProduct[] = priced.products.map((p) => {
+    const rawCatName = String(p.category || p.categoryName || "Khác").trim() || "Khác";
+    const slug = normalizeCategorySlug(rawCatName);
+    const catRecord = categoriesMap.get(slug);
+    const displayCatName = catRecord?.name || rawCatName;
+    const inheritedImage = p.imageUrl || catRecord?.imageUrl || null;
+
+    const existingGroup = grouped.get(slug);
+    const unitPrice = Number(p.price || 0);
+    if (existingGroup) {
+      existingGroup.productCount += 1;
+      if (unitPrice > 0 && (existingGroup.minPrice == null || unitPrice < existingGroup.minPrice)) {
+        existingGroup.minPrice = unitPrice;
+      }
+      if (!existingGroup.imageUrl && inheritedImage) {
+        existingGroup.imageUrl = inheritedImage;
+      }
+    } else {
+      grouped.set(slug, {
+        slug,
+        name: displayCatName,
+        description: catRecord?.description ?? null,
+        imageUrl: catRecord?.imageUrl || inheritedImage || null,
+        sortOrder: catRecord?.sortOrder ?? 100,
+        productCount: 1,
+        minPrice: unitPrice > 0 ? unitPrice : null,
+      });
+    }
+
+    return {
+      ...p,
+      categoryId: `cat_${slug}`,
+      categorySlug: slug,
+      category: displayCatName,
+      categoryName: displayCatName,
+      imageUrl: inheritedImage,
+    };
+  });
+
+  const enrichedCategories: SourceCategory[] = Array.from(grouped.values())
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+    .map((g, idx) => ({
+      id: `cat_${g.slug}`,
+      slug: g.slug,
+      name: g.name,
+      parentId: null,
+      parentName: null,
+      path: [g.name],
+      description: g.description,
+      imageUrl: g.imageUrl,
+      minPrice: g.minPrice,
+      position: idx,
+      productCount: g.productCount,
+    }));
+
+  return {
+    success: priced.success,
+    categories: enrichedCategories,
+    products: enrichedProducts,
   };
 }

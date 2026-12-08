@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
   Bell,
   CheckCheck,
   CheckCircle2,
+  ChevronRight,
   ClipboardList,
   Copy,
   ExternalLink,
@@ -123,8 +125,8 @@ export function MiniAppStore({
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(initialProducts.length === 0);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  // Filters
-  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+  // Filters (null = Category Grid view, string = Drill-down into selected category)
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
   // Selected product & payOS QR checkout sheet
@@ -462,11 +464,21 @@ export function MiniAppStore({
     return withProducts.length > 0 ? withProducts : categories.slice(0, 12);
   }, [categories]);
 
+  const activeCategoryObj = useMemo(
+    () => (selectedCategory ? activeCategories.find((c) => c.id === selectedCategory) ?? null : null),
+    [activeCategories, selectedCategory]
+  );
+
+  const isSearching = searchQuery.trim().length > 0;
+  const isShowingCategoryGrid = !selectedCategory && !isSearching;
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
+      // When searching globally, match across all categories
       const matchCat =
-        selectedCategory === "ALL" ||
+        q.length > 0 ||
+        !selectedCategory ||
         p.categoryId === selectedCategory ||
         p.category === selectedCategory;
       const matchSearch =
@@ -869,7 +881,10 @@ export function MiniAppStore({
           <nav className="desktop-nav" aria-label="Điều hướng chính">
             <button
               className={`desktop-nav-btn ${activeTab === "shop" ? "active" : ""}`}
-              onClick={() => setActiveTab("shop")}
+              onClick={() => {
+                setActiveTab("shop");
+                setSelectedCategory(null);
+              }}
             >
               <Store size={15} /> Cửa hàng
             </button>
@@ -1044,38 +1059,8 @@ export function MiniAppStore({
               </div>
             )}
 
-            {/* Categories */}
-            <div className="category-strip no-scrollbar">
-              <button
-                className={`cat-pill ${selectedCategory === "ALL" ? "active" : ""}`}
-                onClick={() => {
-                  haptic("light");
-                  setSelectedCategory("ALL");
-                }}
-              >
-                Tất cả ({products.length})
-              </button>
-              {activeCategories.map((cat) => (
-                <button
-                  key={cat.id}
-                  className={`cat-pill ${selectedCategory === cat.id ? "active" : ""}`}
-                  onClick={() => {
-                    haptic("light");
-                    setSelectedCategory(cat.id);
-                  }}
-                >
-                  {cat.name} {cat.productCount > 0 ? `(${cat.productCount})` : ""}
-                </button>
-              ))}
-            </div>
-
-            {/* Product List */}
+            {/* Category Grid OR Drill-down Product List */}
             <section>
-              <div className="section-head">
-                <h2 className="section-title">Sản phẩm đang mở bán</h2>
-                <span className="section-count">{filteredProducts.length} sản phẩm</span>
-              </div>
-
               {isLoadingCatalog ? (
                 <div
                   className="panel-card"
@@ -1101,63 +1086,219 @@ export function MiniAppStore({
                     Thử tải lại
                   </button>
                 </div>
-              ) : filteredProducts.length === 0 ? (
-                <div
-                  className="panel-card"
-                  style={{ textAlign: "center", padding: "32px 16px" }}
-                >
-                  <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>
-                    Chưa có sản phẩm nào phù hợp.
-                  </p>
-                </div>
-              ) : (
-                <div className="product-grid">
-                  {filteredProducts.map((product) => {
-                    const warranty = formatWarranty(product.warrantyPolicy);
-                    const inStock = product.available == null || product.available > 0;
-                    return (
-                      <article key={product.id} className="product-card">
-                        <div
-                          className="product-visual"
-                          style={{
-                            background:
-                              "linear-gradient(135deg, #0d2b1b 0%, #07110c 100%)",
-                            padding: product.imageUrl ? 0 : 16,
-                          }}
-                          onClick={() => openProductSheet(product)}
-                        >
-                          {product.imageUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={product.imageUrl}
-                              alt={product.name}
-                              style={{
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "cover",
-                                display: "block",
-                              }}
-                            />
-                          ) : (
-                            <ProductIcon iconKey={mapIconKey(product)} size={46} />
-                          )}
-                          {warranty && <span className="product-badge">{warranty}</span>}
-                        </div>
+              ) : isShowingCategoryGrid ? (
+                <>
+                  <div className="section-head">
+                    <h2 className="section-title">Danh mục sản phẩm</h2>
+                    <span className="section-count">
+                      {activeCategories.length} loại • {products.length} gói
+                    </span>
+                  </div>
 
-                        <div className="product-body">
-                          <span className="product-cat">
-                            {product.categoryPath?.join(" / ") || product.category || "Sản phẩm số"}
-                          </span>
-                          <h3
-                            className="product-name"
-                            onClick={() => openProductSheet(product)}
+                  {activeCategories.length === 0 ? (
+                    <div
+                      className="panel-card"
+                      style={{ textAlign: "center", padding: "32px 16px" }}
+                    >
+                      <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>
+                        Chưa có danh mục sản phẩm nào.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="product-grid">
+                      {activeCategories.map((cat) => {
+                        const sampleProduct = products.find(
+                          (p) => p.categoryId === cat.id || p.category === cat.name
+                        );
+                        const coverImage = cat.imageUrl || sampleProduct?.imageUrl || null;
+                        const fallbackIconKey = sampleProduct
+                          ? mapIconKey(sampleProduct)
+                          : cat.name.toLowerCase().includes("spotify")
+                            ? "headphones"
+                            : cat.name.toLowerCase().includes("youtube") ||
+                                cat.name.toLowerCase().includes("capcut")
+                              ? "zap"
+                              : cat.name.toLowerCase().includes("canva")
+                                ? "sparkles"
+                                : "package";
+                        return (
+                          <article
+                            key={cat.id}
+                            className="product-card"
+                            style={{ cursor: "pointer" }}
+                            onClick={() => {
+                              haptic("light");
+                              setSelectedCategory(cat.id);
+                              if (typeof window !== "undefined") {
+                                window.scrollTo({ top: 0, behavior: "smooth" });
+                              }
+                            }}
                           >
-                            {product.name}
-                          </h3>
-                          <div className="product-rating">
-                            <PackageCheck size={12} color="#4ade80" />
-                            <span>
-                              {product.available != null
+                            <div
+                              className="product-visual"
+                              style={{
+                                background:
+                                  "linear-gradient(135deg, #0d2b1b 0%, #07110c 100%)",
+                                padding: coverImage ? 0 : 16,
+                              }}
+                            >
+                              {coverImage ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={coverImage}
+                                  alt={cat.name}
+                                  style={{
+                                    width: "100%",
+                                    height: "100%",
+                                    objectFit: "cover",
+                                    display: "block",
+                                  }}
+                                />
+                              ) : (
+                                <ProductIcon iconKey={fallbackIconKey} size={48} />
+                              )}
+                              <span className="product-badge">{cat.productCount} gói</span>
+                            </div>
+
+                            <div className="product-body">
+                              <span className="product-cat">Loại sản phẩm</span>
+                              <h3 className="product-name" style={{ fontSize: 15 }}>
+                                {cat.name}
+                              </h3>
+                              {cat.description && (
+                                <p
+                                  style={{
+                                    fontSize: 11.5,
+                                    color: "var(--text-secondary)",
+                                    lineHeight: 1.35,
+                                    display: "-webkit-box",
+                                    WebkitLineClamp: 2,
+                                    WebkitBoxOrient: "vertical",
+                                    overflow: "hidden",
+                                    margin: 0,
+                                  }}
+                                >
+                                  {cat.description}
+                                </p>
+                              )}
+
+                              <div className="product-footer" style={{ marginTop: "auto", paddingTop: 6 }}>
+                                <div>
+                                  <div className="price-now" style={{ fontSize: 14 }}>
+                                    {cat.minPrice ? `Từ ${formatVnd(cat.minPrice)}` : `${cat.productCount} gói`}
+                                  </div>
+                                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                                    Xem {cat.productCount} gói
+                                  </div>
+                                </div>
+                                <span
+                                  className="add-btn"
+                                  aria-hidden="true"
+                                >
+                                  <ChevronRight size={18} strokeWidth={2.5} />
+                                </span>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* Drill-down header or Search header */}
+                  <div
+                    className="section-head"
+                    style={{ flexWrap: "wrap", gap: 8, alignItems: "center" }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      {!isSearching && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{
+                            height: 32,
+                            padding: "0 10px",
+                            fontSize: 12.5,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                          }}
+                          onClick={() => {
+                            haptic("light");
+                            setSelectedCategory(null);
+                          }}
+                        >
+                          <ArrowLeft size={14} /> Danh mục
+                        </button>
+                      )}
+                      <h2 className="section-title">
+                        {isSearching
+                          ? `Kết quả cho "${searchQuery.trim()}"`
+                          : activeCategoryObj?.name || "Sản phẩm"}
+                      </h2>
+                    </div>
+                    <span className="section-count">{filteredProducts.length} gói</span>
+                  </div>
+
+                  {filteredProducts.length === 0 ? (
+                    <div
+                      className="panel-card"
+                      style={{ textAlign: "center", padding: "32px 16px" }}
+                    >
+                      <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>
+                        Chưa có sản phẩm nào phù hợp.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="product-grid">
+                      {filteredProducts.map((product) => {
+                        const warranty = formatWarranty(product.warrantyPolicy);
+                        const inStock = product.available == null || product.available > 0;
+                        return (
+                          <article key={product.id} className="product-card">
+                            <div
+                              className="product-visual"
+                              style={{
+                                background:
+                                  "linear-gradient(135deg, #0d2b1b 0%, #07110c 100%)",
+                                padding: product.imageUrl ? 0 : 16,
+                              }}
+                              onClick={() => openProductSheet(product)}
+                            >
+                              {product.imageUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={product.imageUrl}
+                                  alt={product.name}
+                                  style={{
+                                    width: "100%",
+                                    height: "100%",
+                                    objectFit: "cover",
+                                    display: "block",
+                                  }}
+                                />
+                              ) : (
+                                <ProductIcon iconKey={mapIconKey(product)} size={46} />
+                              )}
+                              {warranty && <span className="product-badge">{warranty}</span>}
+                            </div>
+
+                            <div className="product-body">
+                              <span className="product-cat">
+                                {product.categoryPath?.join(" / ") || product.category || "Sản phẩm số"}
+                              </span>
+                              <h3
+                                className="product-name"
+                                onClick={() => openProductSheet(product)}
+                              >
+                                {product.name}
+                              </h3>
+                              <div className="product-rating">
+                                <PackageCheck size={12} color="#4ade80" />
+                                <span>
+                                  {product.available != null
                                 ? `Còn ${product.available} suất`
                                 : "Sẵn hàng"}
                             </span>
@@ -1184,6 +1325,8 @@ export function MiniAppStore({
                     );
                   })}
                 </div>
+              )}
+                </>
               )}
             </section>
           </>

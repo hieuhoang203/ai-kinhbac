@@ -12,6 +12,7 @@ import {
   Copy,
   CreditCard,
   Download,
+  FolderKanban,
   Image as ImageIcon,
   Lock,
   LogOut,
@@ -32,7 +33,18 @@ import {
 } from "lucide-react";
 import { formatVnd } from "@/lib/format";
 
-type AdminTab = "pricing" | "orders" | "transactions" | "notifications" | "withdrawals";
+type AdminTab = "pricing" | "categories" | "orders" | "transactions" | "notifications" | "withdrawals";
+
+interface AdminCategoryRow {
+  id: number;
+  slug: string;
+  name: string;
+  description: string | null;
+  imageUrl: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  productCount: number;
+}
 
 interface AdminWithdrawalRow {
   id: number;
@@ -86,6 +98,7 @@ interface AdminPricingProduct {
   sellingPrice: number;
   profit: number;
   imageUrl?: string | null;
+  categoryImageUrl?: string | null;
 }
 
 interface PricingConfig {
@@ -208,6 +221,18 @@ export default function AdminPricingPage() {
   const [processingWdId, setProcessingWdId] = useState<number | null>(null);
   const [wdNotes, setWdNotes] = useState<Record<number, string>>({});
 
+  // Product Categories state
+  const [categories, setCategories] = useState<AdminCategoryRow[]>([]);
+  const [categoryDrafts, setCategoryDrafts] = useState<
+    Record<number, { name: string; description: string; imageUrl: string; sortOrder: number }>
+  >({});
+  const [uploadingCatId, setUploadingCatId] = useState<number | null>(null);
+  const [savingCatId, setSavingCatId] = useState<number | null>(null);
+  const [newCatName, setNewCatName] = useState("");
+  const [newCatDesc, setNewCatDesc] = useState("");
+  const [newCatSort, setNewCatSort] = useState("50");
+  const [isCreatingCat, setIsCreatingCat] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -230,11 +255,12 @@ export default function AdminPricingPage() {
     setLoadError(null);
     try {
       const headers = getAuthHeaders();
-      const [pricingRes, ordersRes, notifsRes, wdRes] = await Promise.all([
+      const [pricingRes, ordersRes, notifsRes, wdRes, catsRes] = await Promise.all([
         fetch("/api/admin/pricing", { cache: "no-store", headers }),
         fetch("/api/admin/orders", { cache: "no-store", headers }),
         fetch("/api/admin/notifications", { cache: "no-store", headers }),
         fetch("/api/admin/withdrawals", { cache: "no-store", headers }),
+        fetch("/api/admin/categories", { cache: "no-store", headers }),
       ]);
 
       if (pricingRes.status === 401 || ordersRes.status === 401) {
@@ -299,6 +325,28 @@ export default function AdminPricingPage() {
       if (wdRes.ok && wdJson.success) {
         setWithdrawals(wdJson.withdrawals ?? []);
         setCustomersWithQr(wdJson.customers ?? []);
+      }
+
+      const catsJson = (await catsRes.json()) as {
+        success?: boolean;
+        categories?: AdminCategoryRow[];
+      };
+      if (catsRes.ok && catsJson.success) {
+        const list = catsJson.categories ?? [];
+        setCategories(list);
+        const drafts: Record<
+          number,
+          { name: string; description: string; imageUrl: string; sortOrder: number }
+        > = {};
+        for (const c of list) {
+          drafts[c.id] = {
+            name: c.name,
+            description: c.description || "",
+            imageUrl: c.imageUrl || "",
+            sortOrder: c.sortOrder ?? 0,
+          };
+        }
+        setCategoryDrafts(drafts);
       }
 
       setAuthenticated(true);
@@ -420,6 +468,131 @@ export default function AdminPricingPage() {
       showToast("Lỗi kết nối khi upload ảnh lên Cloudinary");
     } finally {
       setUploadingProductId(null);
+    }
+  };
+
+  const handleUploadCategoryImage = async (catId: number, slug: string, file: File) => {
+    if (!file.type.startsWith("image/")) {
+      showToast("Vui lòng chọn file ảnh (PNG, JPG, WebP)");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast("Ảnh quá lớn (tối đa 5MB)");
+      return;
+    }
+    setUploadingCatId(catId);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("productId", `cat_${slug}`);
+      const res = await fetch("/api/admin/upload-image", {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: formData,
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        url?: string;
+        message?: string;
+      };
+      if (!res.ok || !json.success || !json.url) {
+        showToast(json.message || "Tải ảnh loại sản phẩm thất bại");
+        return;
+      }
+      setCategoryDrafts((prev) => {
+        const curr = prev[catId] || { name: slug, description: "", imageUrl: "", sortOrder: 0 };
+        return { ...prev, [catId]: { ...curr, imageUrl: json.url! } };
+      });
+      showToast("Đã tải ảnh lên Cloudinary! Bấm 'Lưu loại' để áp dụng cho toàn bộ sản phẩm cùng loại.");
+    } catch {
+      showToast("Lỗi kết nối khi upload ảnh loại sản phẩm");
+    } finally {
+      setUploadingCatId(null);
+    }
+  };
+
+  const handleSaveCategory = async (cat: AdminCategoryRow) => {
+    const draft = categoryDrafts[cat.id];
+    if (!draft || !draft.name.trim()) {
+      showToast("Tên loại sản phẩm không được để trống");
+      return;
+    }
+    setSavingCatId(cat.id);
+    try {
+      const res = await fetch("/api/admin/categories", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({
+          id: cat.id,
+          slug: cat.slug,
+          name: draft.name.trim(),
+          description: draft.description.trim() || null,
+          imageUrl: draft.imageUrl.trim() || null,
+          sortOrder: Number(draft.sortOrder || 0),
+          isActive: true,
+        }),
+      });
+      const json = (await res.json()) as { success?: boolean; message?: string };
+      if (!res.ok || !json.success) {
+        showToast(json.message || "Lưu loại sản phẩm thất bại");
+        return;
+      }
+      showToast(`Đã lưu loại "${draft.name.trim()}"! Tất cả sản phẩm cùng loại đã kế thừa ảnh.`);
+      await loadAllAdminData();
+    } catch {
+      showToast("Lỗi kết nối khi lưu loại sản phẩm");
+    } finally {
+      setSavingCatId(null);
+    }
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatName.trim()) {
+      showToast("Nhập tên loại sản phẩm mới");
+      return;
+    }
+    setIsCreatingCat(true);
+    try {
+      const res = await fetch("/api/admin/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({
+          name: newCatName.trim(),
+          description: newCatDesc.trim() || null,
+          sortOrder: Number(newCatSort || 50),
+        }),
+      });
+      const json = (await res.json()) as { success?: boolean; message?: string };
+      if (!res.ok || !json.success) {
+        showToast(json.message || "Tạo loại sản phẩm thất bại");
+        return;
+      }
+      setNewCatName("");
+      setNewCatDesc("");
+      setNewCatSort("50");
+      showToast("Đã thêm loại sản phẩm mới!");
+      await loadAllAdminData();
+    } catch {
+      showToast("Lỗi kết nối khi tạo loại sản phẩm");
+    } finally {
+      setIsCreatingCat(false);
+    }
+  };
+
+  const handleDeleteCategory = async (cat: AdminCategoryRow) => {
+    if (!window.confirm(`Xóa loại sản phẩm "${cat.name}"?`)) return;
+    try {
+      const res = await fetch(`/api/admin/categories?id=${cat.id}`, {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        showToast(`Đã xóa loại "${cat.name}"`);
+        await loadAllAdminData();
+      }
+    } catch {
+      showToast("Không thể xóa loại sản phẩm");
     }
   };
 
@@ -891,6 +1064,16 @@ export default function AdminPricingPage() {
             <Tag size={14} /> Bảng giá sản phẩm ({products.length})
           </button>
           <button
+            className={`cat-pill ${activeTab === "categories" ? "active" : ""}`}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            onClick={() => {
+              setActiveTab("categories");
+              setSearchQuery("");
+            }}
+          >
+            <FolderKanban size={14} /> Loại sản phẩm ({categories.length})
+          </button>
+          <button
             className={`cat-pill ${activeTab === "orders" ? "active" : ""}`}
             style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
             onClick={() => {
@@ -1245,10 +1428,10 @@ export default function AdminPricingPage() {
                             flexShrink: 0,
                           }}
                         >
-                          {imageInputs[p.id] ? (
+                          {imageInputs[p.id] || p.categoryImageUrl ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
-                              src={imageInputs[p.id]}
+                              src={imageInputs[p.id] || p.categoryImageUrl || ""}
                               alt={p.name}
                               style={{ width: "100%", height: "100%", objectFit: "cover" }}
                             />
@@ -1261,7 +1444,11 @@ export default function AdminPricingPage() {
                           type="text"
                           className="search-input"
                           style={{ flex: 1, minWidth: 180, height: 38, paddingLeft: 12, fontSize: 12.5 }}
-                          placeholder="Dán link ảnh sản phẩm (https://...) hoặc bấm Tải ảnh lên"
+                          placeholder={
+                            p.categoryImageUrl
+                              ? `Đang kế thừa ảnh loại "${p.category}" (để trống = dùng ảnh loại)`
+                              : "Dán link ảnh riêng hoặc up 1 lần trong tab Loại sản phẩm"
+                          }
                           value={
                             (imageInputs[p.id] || "").startsWith("data:image/")
                               ? "[Ảnh đã tải lên từ máy]"
@@ -1328,6 +1515,289 @@ export default function AdminPricingPage() {
               </button>
             )}
           </>
+        )}
+
+        {/* TAB: PRODUCT CATEGORIES (LOẠI SẢN PHẨM) */}
+        {activeTab === "categories" && (
+          <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {/* Create new category form */}
+            <form
+              className="panel-card"
+              onSubmit={handleCreateCategory}
+              style={{ gap: 12 }}
+            >
+              <div>
+                <h2 style={{ fontSize: 16, fontWeight: 800 }}>
+                  Quản lý Loại sản phẩm &amp; Ảnh kế thừa
+                </h2>
+                <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 3 }}>
+                  Upload <strong>1 ảnh duy nhất</strong> cho mỗi loại (CapCut, Canva, YouTube, Spotify...) — toàn bộ sản phẩm thuộc loại đó sẽ tự động kế thừa ảnh này, không cần up lặp lại nhiều lần.
+                </p>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                  gap: 10,
+                  alignItems: "end",
+                }}
+              >
+                <div className="field">
+                  <label>Tên loại sản phẩm mới</label>
+                  <input
+                    type="text"
+                    placeholder="VD: ChatGPT, Claude, Figma..."
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Mô tả ngắn (hiển thị trên thẻ danh mục)</label>
+                  <input
+                    type="text"
+                    placeholder="VD: Tài khoản bản quyền chính hãng..."
+                    value={newCatDesc}
+                    onChange={(e) => setNewCatDesc(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Thứ tự hiển thị</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={5}
+                    value={newCatSort}
+                    onChange={(e) => setNewCatSort(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={isCreatingCat}
+                  style={{ height: 42 }}
+                >
+                  <Plus size={16} /> {isCreatingCat ? "Đang thêm..." : "Thêm loại"}
+                </button>
+              </div>
+            </form>
+
+            {/* Category Cards List */}
+            {categories.length === 0 ? (
+              <div className="empty-state">Chưa có loại sản phẩm nào.</div>
+            ) : (
+              categories
+                .filter((c) => {
+                  const q = searchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    c.name.toLowerCase().includes(q) ||
+                    c.slug.toLowerCase().includes(q) ||
+                    (c.description || "").toLowerCase().includes(q)
+                  );
+                })
+                .map((cat) => {
+                  const draft = categoryDrafts[cat.id] || {
+                    name: cat.name,
+                    description: cat.description || "",
+                    imageUrl: cat.imageUrl || "",
+                    sortOrder: cat.sortOrder ?? 0,
+                  };
+                  return (
+                    <div key={cat.id} className="panel-card" style={{ gap: 12 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                          <div
+                            style={{
+                              width: 72,
+                              height: 52,
+                              borderRadius: 10,
+                              overflow: "hidden",
+                              background: "var(--bg-base)",
+                              border: "1px solid var(--border-subtle)",
+                              display: "grid",
+                              placeItems: "center",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {draft.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={draft.imageUrl}
+                                alt={draft.name}
+                                style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                              />
+                            ) : (
+                              <ImageIcon size={22} color="#4ade80" />
+                            )}
+                          </div>
+                          <div>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <strong style={{ fontSize: 16 }}>{cat.name}</strong>
+                              <span
+                                className="status-chip"
+                                style={{ fontSize: 11, padding: "2px 8px" }}
+                              >
+                                {cat.productCount} sản phẩm
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
+                              slug: <code>{cat.slug}</code> • thứ tự: {draft.sortOrder}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ width: "auto", height: 38, padding: "0 14px", fontSize: 13 }}
+                            disabled={savingCatId === cat.id}
+                            onClick={() => void handleSaveCategory(cat)}
+                          >
+                            <Save size={14} />{" "}
+                            {savingCatId === cat.id ? "Đang lưu..." : "Lưu loại"}
+                          </button>
+                          {cat.productCount === 0 && (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 38, height: 38 }}
+                              title="Xóa loại sản phẩm trống"
+                              onClick={() => void handleDeleteCategory(cat)}
+                            >
+                              <Trash2 size={14} color="#f87171" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                          gap: 10,
+                        }}
+                      >
+                        <div className="field">
+                          <label>Tên hiển thị</label>
+                          <input
+                            type="text"
+                            value={draft.name}
+                            onChange={(e) =>
+                              setCategoryDrafts((prev) => ({
+                                ...prev,
+                                [cat.id]: { ...draft, name: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="field">
+                          <label>Mô tả ngắn</label>
+                          <input
+                            type="text"
+                            placeholder="VD: Gói chính hãng, giao tự động 24/7"
+                            value={draft.description}
+                            onChange={(e) =>
+                              setCategoryDrafts((prev) => ({
+                                ...prev,
+                                [cat.id]: { ...draft, description: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="field" style={{ maxWidth: 140 }}>
+                          <label>Thứ tự (nhỏ lên đầu)</label>
+                          <input
+                            type="number"
+                            value={draft.sortOrder}
+                            onChange={(e) =>
+                              setCategoryDrafts((prev) => ({
+                                ...prev,
+                                [cat.id]: { ...draft, sortOrder: Number(e.target.value || 0) },
+                              }))
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          flexWrap: "wrap",
+                          borderTop: "1px solid var(--border-subtle)",
+                          paddingTop: 10,
+                        }}
+                      >
+                        <input
+                          type="text"
+                          className="search-input"
+                          style={{ flex: 1, minWidth: 200, height: 38, paddingLeft: 12, fontSize: 12.5 }}
+                          placeholder="Link ảnh chung cho loại này (https://...) hoặc bấm Tải ảnh"
+                          value={draft.imageUrl}
+                          onChange={(e) =>
+                            setCategoryDrafts((prev) => ({
+                              ...prev,
+                              [cat.id]: { ...draft, imageUrl: e.target.value },
+                            }))
+                          }
+                        />
+                        <label
+                          className="btn-secondary"
+                          style={{
+                            height: 38,
+                            padding: "0 12px",
+                            fontSize: 12,
+                            cursor: uploadingCatId === cat.id ? "wait" : "pointer",
+                            opacity: uploadingCatId === cat.id ? 0.65 : 1,
+                          }}
+                        >
+                          <Upload size={14} />{" "}
+                          {uploadingCatId === cat.id ? "Đang tải..." : "Tải ảnh loại"}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={uploadingCatId === cat.id}
+                            style={{ display: "none" }}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) void handleUploadCategoryImage(cat.id, cat.slug, file);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {draft.imageUrl && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ width: 38, height: 38 }}
+                            title="Xóa ảnh loại này"
+                            onClick={() =>
+                              setCategoryDrafts((prev) => ({
+                                ...prev,
+                                [cat.id]: { ...draft, imageUrl: "" },
+                              }))
+                            }
+                          >
+                            <Trash2 size={14} color="#f87171" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+            )}
+          </section>
         )}
 
         {/* TAB 2: ORDERS & WARRANTY MONTHLY SHEETS */}

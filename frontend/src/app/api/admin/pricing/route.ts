@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest } from "@/lib/admin-auth";
 import { getRawCatalogCached } from "@/lib/catalog-cache";
+import { getCategoriesMapAsync, normalizeCategorySlug } from "@/lib/categories";
 import {
   calculateFormulaPrice,
   calculateSellingPrice,
@@ -20,9 +21,10 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const [config, rawCatalog] = await Promise.all([
+  const [config, rawCatalog, categoriesMap] = await Promise.all([
     getPricingConfigAsync(true),
     getRawCatalogCached(true),
+    getCategoriesMapAsync(true),
   ]);
 
   if (!rawCatalog || !rawCatalog.products.length) {
@@ -41,11 +43,15 @@ export async function GET(req: NextRequest) {
     const formulaPrice = calculateFormulaPrice(costPrice, config);
     const overridePrice = config.overrides[id] ?? null;
     const sellingPrice = calculateSellingPrice(id, costPrice, config);
+    const rawCat = String(p.category ?? p.categoryName ?? "Khác");
+    const catSlug = normalizeCategorySlug(rawCat);
+    const catRecord = categoriesMap.get(catSlug);
     return {
       id,
       sourceCode: p.sourceCode ?? "ALTIVOX",
       name: String(p.name ?? ""),
-      category: String(p.category ?? p.categoryName ?? "Khác"),
+      category: catRecord?.name ?? rawCat,
+      categorySlug: catSlug,
       available: p.available ?? null,
       costPrice,
       formulaPrice,
@@ -53,6 +59,7 @@ export async function GET(req: NextRequest) {
       sellingPrice,
       profit: sellingPrice - costPrice,
       imageUrl: config.images?.[id] ?? null,
+      categoryImageUrl: catRecord?.imageUrl ?? null,
     };
   });
 
