@@ -90,6 +90,8 @@ function matchesAny(text: string, patterns: RegExp[]): boolean {
 function stripHtml(html?: string | null): string | null {
   if (!html) return null;
   return html
+    .replace(/\{\{emoji_id:\d+\|([^}]+)\}\}/g, "$1")
+    .replace(/\*\*/g, "")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/p>/gi, "\n")
     .replace(/<[^>]+>/g, "")

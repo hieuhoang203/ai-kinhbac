@@ -2493,24 +2493,6 @@ export function MiniAppStore({
                 </div>
               ) : (
                 <>
-                  {selectedProduct.imageUrl && (
-                    <div
-                      style={{
-                        borderRadius: 14,
-                        overflow: "hidden",
-                        border: "1px solid var(--border-strong)",
-                        aspectRatio: "16 / 9",
-                        background: "#07110c",
-                      }}
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={selectedProduct.imageUrl}
-                        alt={selectedProduct.name}
-                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                      />
-                    </div>
-                  )}
                   <div>
                     <h3 style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.3 }}>
                       {selectedProduct.name}
