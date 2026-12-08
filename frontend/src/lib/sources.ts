@@ -1,5 +1,63 @@
 import { callAltivox } from "@/lib/altivox-server";
+import { redisGetJson, redisSetJson } from "@/lib/redis";
 import type { SourceCategory, SourceCode, SourceProduct } from "@/types";
+
+const LAST_GOOD_TTL_SEC = 24 * 60 * 60; // 24 hours resilience fallback per supplier
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __aishopSourceLastGood: Partial<Record<SourceCode, SourceProduct[]>> | undefined;
+}
+
+async function saveSourceLastGood(source: SourceCode, products: SourceProduct[]) {
+  if (!products.length) return;
+  if (!globalThis.__aishopSourceLastGood) {
+    globalThis.__aishopSourceLastGood = {};
+  }
+  globalThis.__aishopSourceLastGood[source] = products;
+  void redisSetJson(`aishop:source:lastgood:v1:${source}`, products, LAST_GOOD_TTL_SEC);
+}
+
+async function loadSourceLastGood(source: SourceCode): Promise<SourceProduct[]> {
+  const fromRam = globalThis.__aishopSourceLastGood?.[source];
+  if (fromRam && fromRam.length > 0) return fromRam;
+  const fromRedis = await redisGetJson<SourceProduct[]>(`aishop:source:lastgood:v1:${source}`);
+  if (Array.isArray(fromRedis) && fromRedis.length > 0) {
+    if (!globalThis.__aishopSourceLastGood) {
+      globalThis.__aishopSourceLastGood = {};
+    }
+    globalThis.__aishopSourceLastGood[source] = fromRedis;
+    return fromRedis;
+  }
+  return [];
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  retries = 1,
+  timeoutMs = 9000
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
+        return res;
+      }
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    if (attempt < retries) {
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Upstream fetch failed");
+}
 
 const CATAI_BASE_URL = (
   process.env.CATAI_BASE_URL || "https://cms.cataishop.shop/api/v1/telehub"
@@ -79,11 +137,15 @@ export function parseSourceFromProductId(productId: string): {
 async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
   try {
     const { status, data } = await callAltivox("/catalog", { method: "GET" });
-    if (status < 200 || status >= 300 || !data || typeof data !== "object") return [];
+    if (status < 200 || status >= 300 || !data || typeof data !== "object") {
+      return loadSourceLastGood("ALTIVOX");
+    }
     const parsed = data as { success?: boolean; products?: SourceProduct[] };
-    if (!parsed.success || !Array.isArray(parsed.products)) return [];
+    if (!parsed.success || !Array.isArray(parsed.products)) {
+      return loadSourceLastGood("ALTIVOX");
+    }
 
-    return parsed.products
+    const list = parsed.products
       .filter((p) => {
         const hay = `${p.category || ""} ${p.categoryName || ""} ${p.name || ""}`;
         return matchesAny(hay, ALTIVOX_ALLOWED_PATTERNS);
@@ -93,9 +155,11 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
         sourceCode: "ALTIVOX" as const,
         rawProductId: p.id,
       }));
+    if (list.length > 0) await saveSourceLastGood("ALTIVOX", list);
+    return list;
   } catch (err) {
     console.warn("fetchAltivoxProducts error:", err instanceof Error ? err.message : err);
-    return [];
+    return loadSourceLastGood("ALTIVOX");
   }
 }
 
@@ -105,7 +169,7 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
 async function fetchCatAiProducts(): Promise<SourceProduct[]> {
   if (!CATAI_API_KEY) return [];
   try {
-    const res = await fetch(`${CATAI_BASE_URL}/products`, {
+    const res = await fetchWithRetry(`${CATAI_BASE_URL}/products`, {
       method: "GET",
       headers: {
         "X-API-KEY": CATAI_API_KEY,
@@ -125,9 +189,11 @@ async function fetchCatAiProducts(): Promise<SourceProduct[]> {
       }>;
     } | null;
 
-    if (!res.ok || !json?.success || !Array.isArray(json.data)) return [];
+    if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+      return loadSourceLastGood("CAT_AI");
+    }
 
-    return json.data
+    const list = json.data
       .filter((item) => matchesAny(item.name || "", CATAI_ALLOWED_PATTERNS))
       .map((item, idx) => {
         const cleanDesc = stripHtml(item.description);
@@ -154,9 +220,11 @@ async function fetchCatAiProducts(): Promise<SourceProduct[]> {
           requiresCustomerEmail: false,
         } satisfies SourceProduct;
       });
+    if (list.length > 0) await saveSourceLastGood("CAT_AI", list);
+    return list;
   } catch (err) {
     console.warn("fetchCatAiProducts error:", err instanceof Error ? err.message : err);
-    return [];
+    return loadSourceLastGood("CAT_AI");
   }
 }
 
@@ -166,7 +234,7 @@ async function fetchCatAiProducts(): Promise<SourceProduct[]> {
 async function fetchMatrixProducts(): Promise<SourceProduct[]> {
   if (!MATRIX_API_KEY) return [];
   try {
-    const res = await fetch(`${MATRIX_BASE_URL}/products`, {
+    const res = await fetchWithRetry(`${MATRIX_BASE_URL}/products`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${MATRIX_API_KEY}`,
@@ -190,9 +258,11 @@ async function fetchMatrixProducts(): Promise<SourceProduct[]> {
       }>;
     } | null;
 
-    if (!res.ok || !Array.isArray(json?.products)) return [];
+    if (!res.ok || !Array.isArray(json?.products)) {
+      return loadSourceLastGood("MATRIX_DIGITAL");
+    }
 
-    return json.products
+    const list = json.products
       .filter((item) => {
         const hay = `${item.category || ""} ${item.name || ""}`;
         return matchesAny(hay, MATRIX_ALLOWED_PATTERNS);
@@ -231,9 +301,11 @@ async function fetchMatrixProducts(): Promise<SourceProduct[]> {
           requiresCustomerEmail: false,
         } satisfies SourceProduct;
       });
+    if (list.length > 0) await saveSourceLastGood("MATRIX_DIGITAL", list);
+    return list;
   } catch (err) {
     console.warn("fetchMatrixProducts error:", err instanceof Error ? err.message : err);
-    return [];
+    return loadSourceLastGood("MATRIX_DIGITAL");
   }
 }
 
