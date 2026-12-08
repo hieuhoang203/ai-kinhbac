@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { encryptPayload } from "@/lib/payload-crypto";
 import { checkPayOsStatusAndFulfill } from "@/lib/payos-server";
 
 export async function GET(
@@ -9,7 +10,8 @@ export async function GET(
     const { orderCode } = await context.params;
     const orderToken = req.nextUrl.searchParams.get("token") || undefined;
     const result = await checkPayOsStatusAndFulfill(Number(orderCode), orderToken);
-    return NextResponse.json(result, { status: 200 });
+    const encrypted = await encryptPayload(result);
+    return NextResponse.json({ d: encrypted }, { status: 200 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Lỗi kiểm tra thanh toán";
     return NextResponse.json({ success: false, message }, { status: 500 });

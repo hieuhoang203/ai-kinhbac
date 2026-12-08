@@ -36,6 +36,8 @@ import {
 } from "lucide-react";
 import { useTelegram } from "@/hooks/useTelegram";
 import { formatVnd } from "@/lib/format";
+import { decodeApiResponse, encryptPayload } from "@/lib/payload-crypto";
+import { BrandSplash } from "@/components/ui/BrandSplash";
 import { ProductIcon } from "@/components/ui/ProductIcon";
 import type {
   AppNotification,
@@ -169,6 +171,17 @@ export function MiniAppStore({
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState<"ALL" | "UNREAD">("ALL");
   const [pinBannerDismissed, setPinBannerDismissed] = useState(false);
+  const [splashState, setSplashState] = useState<"visible" | "fading" | "hidden">("visible");
+
+  useEffect(() => {
+    if (isLoadingCatalog) return;
+    const fadeTimer = setTimeout(() => setSplashState("fading"), 450);
+    const hideTimer = setTimeout(() => setSplashState("hidden"), 820);
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(hideTimer);
+    };
+  }, [isLoadingCatalog]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -210,7 +223,7 @@ export function MiniAppStore({
     try {
       const url = forceRefresh ? "/api/source/catalog?refresh=1" : "/api/source/catalog";
       const catRes = await fetch(url, { cache: "no-store" });
-      const catJson = (await catRes.json()) as SourceCatalogResponse;
+      const catJson = await decodeApiResponse<SourceCatalogResponse>(catRes);
       if (catRes.ok && catJson.success) {
         const nextProducts = catJson.products ?? [];
         setCategories(catJson.categories ?? []);
@@ -219,7 +232,7 @@ export function MiniAppStore({
           prev ? nextProducts.find((p) => p.id === prev.id) ?? prev : null
         );
       } else if (!silent) {
-        setCatalogError(catJson.message || "Không thể tải danh mục từ nguồn Altivox");
+        setCatalogError(catJson.message || "Không thể tải danh mục sản phẩm");
       }
     } catch {
       if (!silent) {
@@ -523,26 +536,26 @@ export function MiniAppStore({
 
     setIsOrdering(true);
     try {
+      const encryptedBody = await encryptPayload({
+        productId: selectedProduct.id,
+        quantity: orderQty,
+        customerEmail: customerEmail.trim() || undefined,
+        telegramUserId: user?.id,
+        telegramUsername: user?.username,
+        customerFullName: user
+          ? [user.first_name, user.last_name].filter(Boolean).join(" ")
+          : undefined,
+        returnUrl: typeof window !== "undefined" ? window.location.href : undefined,
+        cancelUrl: typeof window !== "undefined" ? window.location.href : undefined,
+      });
+
       const res = await fetch("/api/payments/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          productId: selectedProduct.id,
-          productName: selectedProduct.name,
-          quantity: orderQty,
-          amount: selectedProduct.price * orderQty,
-          customerEmail: customerEmail.trim() || undefined,
-          telegramUserId: user?.id,
-          telegramUsername: user?.username,
-          customerFullName: user
-            ? [user.first_name, user.last_name].filter(Boolean).join(" ")
-            : undefined,
-          returnUrl: typeof window !== "undefined" ? window.location.href : undefined,
-          cancelUrl: typeof window !== "undefined" ? window.location.href : undefined,
-        }),
+        body: JSON.stringify({ d: encryptedBody }),
       });
 
-      const data = (await res.json()) as PayOsPaymentSession;
+      const data = await decodeApiResponse<PayOsPaymentSession>(res);
       if (!res.ok || !data.success) {
         setOrderError(data.message || `Không thể tạo mã QR thanh toán (HTTP ${res.status})`);
         return;
@@ -602,7 +615,7 @@ export function MiniAppStore({
           `/api/payments/status/${session.orderCode}?token=${encodeURIComponent(session.orderToken)}`,
           { cache: "no-store" }
         );
-        const data = (await res.json()) as PayOsStatusResponse;
+        const data = await decodeApiResponse<PayOsStatusResponse>(res);
         if (!res.ok || !data.success) return;
 
         setPaymentStatus(data.status);
@@ -863,6 +876,16 @@ export function MiniAppStore({
 
   return (
     <div className="app-shell">
+      {splashState !== "hidden" && (
+        <BrandSplash
+          fadingOut={splashState === "fading"}
+          message={
+            isLoadingCatalog
+              ? "Đang đồng bộ sản phẩm mới nhất..."
+              : "Đang mở cửa hàng AI Kinh Bắc..."
+          }
+        />
+      )}
       {toast && <div className="toast">{toast}</div>}
 
       {/* Top Header */}

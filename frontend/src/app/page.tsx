@@ -10,10 +10,15 @@ export default async function HomePage() {
     products: [],
   }));
 
+  // Strip internal supplier metadata before sending to browser HTML
+  const sanitizedProducts = initialCatalog.products.map(
+    ({ sourceCode: _s, rawProductId: _r, ...rest }) => rest
+  );
+
   return (
     <MiniAppStore
       initialCategories={initialCatalog.categories}
-      initialProducts={initialCatalog.products}
+      initialProducts={sanitizedProducts}
     />
   );
 }

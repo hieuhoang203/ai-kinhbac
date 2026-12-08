@@ -485,7 +485,7 @@ export default function AdminPricingPage() {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("productId", `cat_${slug}`);
-      const res = await fetch("/api/admin/upload-image", {
+      const res = await fetch("/api/admin/upload", {
         method: "POST",
         headers: getAuthHeaders(),
         body: formData,

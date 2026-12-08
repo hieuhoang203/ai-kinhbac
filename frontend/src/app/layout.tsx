@@ -5,6 +5,11 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "AI Kinh Bắc — Telegram Mini App Store",
   description: "Trải nghiệm mua sắm hiện đại ngay trong Telegram Mini App.",
+  icons: {
+    icon: [{ url: "/logo-aikinhbac.webp", type: "image/webp" }],
+    shortcut: ["/logo-aikinhbac.webp"],
+    apple: [{ url: "/logo-aikinhbac.webp" }],
+  },
 };
 
 export const viewport: Viewport = {

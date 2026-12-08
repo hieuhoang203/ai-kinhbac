@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRawCatalogCached } from "@/lib/catalog-cache";
+import { encryptPayload, parseEncryptedOrPlainJson } from "@/lib/payload-crypto";
 import { createPayOsPayment } from "@/lib/payos-server";
 import { calculateSellingPrice, getPricingConfigAsync } from "@/lib/pricing";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await parseEncryptedOrPlainJson<Record<string, unknown>>(req);
     const productId = String(body?.productId || "").trim();
     const quantity = Number(body?.quantity || 0);
 
@@ -57,15 +58,16 @@ export async function POST(req: NextRequest) {
       warrantyPolicy: product.warrantyPolicy,
       durationType: product.durationType,
       warrantyDays: product.warrantyDays ?? undefined,
-      customerEmail: body.customerEmail ? String(body.customerEmail) : undefined,
-      telegramUserId: body.telegramUserId ? Number(body.telegramUserId) : undefined,
-      telegramUsername: body.telegramUsername ? String(body.telegramUsername) : undefined,
-      customerFullName: body.customerFullName ? String(body.customerFullName) : undefined,
-      returnUrl: body.returnUrl ? String(body.returnUrl) : undefined,
-      cancelUrl: body.cancelUrl ? String(body.cancelUrl) : undefined,
+      customerEmail: body?.customerEmail ? String(body.customerEmail) : undefined,
+      telegramUserId: body?.telegramUserId ? Number(body.telegramUserId) : undefined,
+      telegramUsername: body?.telegramUsername ? String(body.telegramUsername) : undefined,
+      customerFullName: body?.customerFullName ? String(body.customerFullName) : undefined,
+      returnUrl: body?.returnUrl ? String(body.returnUrl) : undefined,
+      cancelUrl: body?.cancelUrl ? String(body.cancelUrl) : undefined,
     });
 
-    return NextResponse.json(result, { status: 201 });
+    const encrypted = await encryptPayload(result);
+    return NextResponse.json({ d: encrypted }, { status: 201 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Không thể tạo mã QR thanh toán payOS";
     return NextResponse.json({ success: false, message }, { status: 500 });
