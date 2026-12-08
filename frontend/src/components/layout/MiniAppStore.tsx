@@ -812,8 +812,12 @@ export function MiniAppStore({
     }
   };
 
+  const supportUsername = (
+    process.env.NEXT_PUBLIC_SUPPORT_TELEGRAM_USERNAME || "hieuhv203"
+  ).replace(/^@/, "");
+
   const openBotSupport = () => {
-    const url = "https://t.me/aikinhbac_bot";
+    const url = `https://t.me/${supportUsername}`;
     if (webApp?.openTelegramLink) {
       webApp.openTelegramLink(url);
     } else {
@@ -895,9 +899,9 @@ export function MiniAppStore({
             </button>
             <button
               className="icon-btn"
-              aria-label="Hỗ trợ qua Telegram"
+              aria-label="Hỗ trợ trực tiếp với Admin"
               onClick={openBotSupport}
-              title="Chat với @aikinhbac_bot"
+              title={`Chat trực tiếp với @${supportUsername}`}
             >
               <MessageCircle size={19} color="#4ade80" />
             </button>
@@ -1744,13 +1748,13 @@ export function MiniAppStore({
             </div>
 
             <div className="panel-card">
-              <strong style={{ fontSize: 15 }}>Hỗ trợ trực tiếp</strong>
+              <strong style={{ fontSize: 15 }}>Hỗ trợ trực tiếp 1-1</strong>
               <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
-                Nhắn trực tiếp cho @aikinhbac_bot để được hỗ trợ bảo hành, nạp tiền hoặc kiểm tra
-                đơn hàng.
+                Nhắn trực tiếp cho Admin để được hỗ trợ bảo hành, xử lý đơn hàng hoặc tư vấn
+                nhanh nhất.
               </p>
               <button className="btn-primary" onClick={openBotSupport}>
-                <MessageCircle size={18} /> Nhắn @aikinhbac_bot
+                <MessageCircle size={18} /> Nhắn Admin CSKH
               </button>
             </div>
           </section>
