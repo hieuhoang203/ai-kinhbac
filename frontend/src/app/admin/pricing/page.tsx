@@ -78,6 +78,7 @@ interface AdminPricingProduct {
   id: string;
   name: string;
   category: string;
+  sourceCode?: "ALTIVOX" | "CAT_AI" | "MATRIX_DIGITAL" | string;
   available: number | null;
   costPrice: number;
   formulaPrice: number;
@@ -1073,7 +1074,38 @@ export default function AdminPricingPage() {
                         }}
                       >
                         <div>
-                          <span className="product-cat">{p.category}</span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <span className="product-cat">{p.category}</span>
+                            <span
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                padding: "2px 7px",
+                                borderRadius: 999,
+                                letterSpacing: 0.3,
+                                background:
+                                  p.sourceCode === "CAT_AI"
+                                    ? "rgba(245, 158, 11, 0.16)"
+                                    : p.sourceCode === "MATRIX_DIGITAL"
+                                      ? "rgba(59, 130, 246, 0.16)"
+                                      : "rgba(34, 197, 94, 0.14)",
+                                color:
+                                  p.sourceCode === "CAT_AI"
+                                    ? "#fbbf24"
+                                    : p.sourceCode === "MATRIX_DIGITAL"
+                                      ? "#60a5fa"
+                                      : "#4ade80",
+                                border:
+                                  p.sourceCode === "CAT_AI"
+                                    ? "1px solid rgba(245, 158, 11, 0.35)"
+                                    : p.sourceCode === "MATRIX_DIGITAL"
+                                      ? "1px solid rgba(59, 130, 246, 0.35)"
+                                      : "1px solid rgba(34, 197, 94, 0.35)",
+                              }}
+                            >
+                              {p.sourceCode || "ALTIVOX"}
+                            </span>
+                          </div>
                           <h3 style={{ fontSize: 15.5, fontWeight: 800, marginTop: 2 }}>
                             {p.name}
                           </h3>
@@ -1111,7 +1143,7 @@ export default function AdminPricingPage() {
                       >
                         <div className="hero-stat-box">
                           <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                            Giá gốc Altivox
+                            Giá gốc ({p.sourceCode || "ALTIVOX"})
                           </div>
                           <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
                             {formatVnd(p.costPrice)}

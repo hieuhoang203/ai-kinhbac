@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest } from "@/lib/admin-auth";
-import { callAltivox } from "@/lib/altivox-server";
+import { getRawCatalogCached } from "@/lib/catalog-cache";
 import {
   calculateFormulaPrice,
   calculateSellingPrice,
@@ -20,24 +20,20 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const [config, catalogRes] = await Promise.all([
-    getPricingConfigAsync(),
-    callAltivox("/catalog", { method: "GET" }),
+  const [config, rawCatalog] = await Promise.all([
+    getPricingConfigAsync(true),
+    getRawCatalogCached(true),
   ]);
 
-  const { status, data } = catalogRes;
-  if (status < 200 || status >= 300 || !data || typeof data !== "object") {
+  if (!rawCatalog || !rawCatalog.products.length) {
     return NextResponse.json(
-      { success: false, message: "Không thể tải danh sách sản phẩm từ Altivox", config },
+      { success: false, message: "Không thể tải danh sách sản phẩm từ các nguồn", config },
       { status: 502 }
     );
   }
 
-  const rawProducts = Array.isArray((data as { products?: unknown[] }).products)
-    ? ((data as { products: Array<Record<string, unknown>> }).products)
-    : [];
-
-  void syncCatalogProductsToDb(rawProducts);
+  const rawProducts = rawCatalog.products;
+  void syncCatalogProductsToDb(rawProducts as unknown as Array<Record<string, unknown>>);
 
   const products = rawProducts.map((p) => {
     const id = String(p.id ?? "");
@@ -47,6 +43,7 @@ export async function GET(req: NextRequest) {
     const sellingPrice = calculateSellingPrice(id, costPrice, config);
     return {
       id,
+      sourceCode: p.sourceCode ?? "ALTIVOX",
       name: String(p.name ?? ""),
       category: String(p.category ?? p.categoryName ?? "Khác"),
       available: p.available ?? null,

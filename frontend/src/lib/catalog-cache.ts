@@ -1,4 +1,3 @@
-import { callAltivox } from "@/lib/altivox-server";
 import {
   applyMarkupToCatalog,
   getPricingConfigAsync,
@@ -6,9 +5,10 @@ import {
   type PricingConfig,
 } from "@/lib/pricing";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
+import { fetchAllSourcesCatalog } from "@/lib/sources";
 import type { SourceCategory, SourceProduct } from "@/types";
 
-const REDIS_CATALOG_KEY = "aishop:catalog:raw";
+const REDIS_CATALOG_KEY = "aishop:catalog:multi:v2";
 const REDIS_CATALOG_TTL_SEC = 120;
 
 interface RawCatalogCache {
@@ -33,46 +33,39 @@ declare global {
   var __aishopLastDbSyncAt: number | undefined;
 }
 
-async function fetchRawCatalogFromAltivox(): Promise<RawCatalogCache | null> {
+async function fetchRawCatalogFromSources(): Promise<RawCatalogCache | null> {
   if (globalThis.__aishopCatalogInflight) {
     return globalThis.__aishopCatalogInflight;
   }
 
   globalThis.__aishopCatalogInflight = (async () => {
     try {
-      const { status, data } = await callAltivox("/catalog", { method: "GET" });
-      if (status >= 200 && status < 300 && data && typeof data === "object") {
-        const parsed = data as {
-          success?: boolean;
-          categories?: SourceCategory[];
-          products?: SourceProduct[];
+      const merged = await fetchAllSourcesCatalog();
+      if (merged.success) {
+        const entry: RawCatalogCache = {
+          data: {
+            success: true,
+            categories: merged.categories,
+            products: merged.products,
+          },
+          fetchedAt: Date.now(),
         };
-        if (parsed.success) {
-          const entry: RawCatalogCache = {
-            data: {
-              success: true,
-              categories: parsed.categories ?? [],
-              products: parsed.products ?? [],
-            },
-            fetchedAt: Date.now(),
-          };
-          globalThis.__aishopRawCatalogCache = entry;
-          void redisSetJson(REDIS_CATALOG_KEY, entry, REDIS_CATALOG_TTL_SEC);
+        globalThis.__aishopRawCatalogCache = entry;
+        void redisSetJson(REDIS_CATALOG_KEY, entry, REDIS_CATALOG_TTL_SEC);
 
-          // Throttled background DB sync (never blocks request)
-          const now = Date.now();
-          if (
-            !globalThis.__aishopLastDbSyncAt ||
-            now - globalThis.__aishopLastDbSyncAt > DB_SYNC_INTERVAL_MS
-          ) {
-            globalThis.__aishopLastDbSyncAt = now;
-            void syncCatalogProductsToDb(
-              entry.data.products as unknown as Array<Record<string, unknown>>
-            );
-          }
-
-          return entry;
+        // Throttled background DB sync (never blocks request)
+        const now = Date.now();
+        if (
+          !globalThis.__aishopLastDbSyncAt ||
+          now - globalThis.__aishopLastDbSyncAt > DB_SYNC_INTERVAL_MS
+        ) {
+          globalThis.__aishopLastDbSyncAt = now;
+          void syncCatalogProductsToDb(
+            entry.data.products as unknown as Array<Record<string, unknown>>
+          );
         }
+
+        return entry;
       }
       return null;
     } finally {
@@ -98,7 +91,7 @@ export async function getRawCatalogCached(forceRefresh = false): Promise<{
 
   // L1 RAM stale-while-revalidate
   if (!forceRefresh && cached && age < CATALOG_STALE_MS) {
-    void fetchRawCatalogFromAltivox();
+    void fetchRawCatalogFromSources();
     return cached.data;
   }
 
@@ -108,14 +101,14 @@ export async function getRawCatalogCached(forceRefresh = false): Promise<{
     if (fromRedis && fromRedis.data?.success) {
       globalThis.__aishopRawCatalogCache = fromRedis;
       if (Date.now() - fromRedis.fetchedAt >= CATALOG_TTL_MS) {
-        void fetchRawCatalogFromAltivox();
+        void fetchRawCatalogFromSources();
       }
       return fromRedis.data;
     }
   }
 
   // Cold cache or forced refresh
-  const fresh = await fetchRawCatalogFromAltivox();
+  const fresh = await fetchRawCatalogFromSources();
   return fresh?.data ?? cached?.data ?? null;
 }
 

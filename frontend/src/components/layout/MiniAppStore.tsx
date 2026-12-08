@@ -1576,13 +1576,13 @@ export function MiniAppStore({
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <Gift size={19} color="#00e676" />
-                  <strong style={{ fontSize: 15 }}>Mời bạn bè — Nhận ngay 10.000₫</strong>
+                  <strong style={{ fontSize: 15 }}>Mời bạn bè — Nhận ngay 5.000₫</strong>
                 </div>
                 <span className="status-chip">REFERRAL</span>
               </div>
               <p style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
                 Chia sẻ link giới thiệu của bạn. Khi bạn bè mua đơn đầu tiên từ{" "}
-                <strong>50.000₫</strong> thành công, bạn nhận ngay <strong>+10.000₫</strong> vào
+                <strong>50.000₫</strong> thành công, bạn nhận ngay <strong>+5.000₫</strong> vào
                 Ví Điểm Thưởng!
               </p>
 

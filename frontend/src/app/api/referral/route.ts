@@ -4,7 +4,7 @@ import { dbQuery } from "@/lib/db";
 export const dynamic = "force-dynamic";
 
 const BOT_USERNAME = process.env.TELEGRAM_BOT_USERNAME || "aikinhbac_bot";
-const REFERRER_REWARD_VND = 10_000;
+const REFERRER_REWARD_VND = 5_000;
 const NEW_USER_DISCOUNT_VND = 5_000;
 
 export async function GET(req: NextRequest) {

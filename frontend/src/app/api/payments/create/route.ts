@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { callAltivox } from "@/lib/altivox-server";
+import { getRawCatalogCached } from "@/lib/catalog-cache";
 import { createPayOsPayment } from "@/lib/payos-server";
 import { calculateSellingPrice, getPricingConfigAsync } from "@/lib/pricing";
 
@@ -16,24 +16,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const [{ status: catStatus, data: catData }, pricingConfig] = await Promise.all([
-      callAltivox("/catalog", { method: "GET" }),
+    const [catalog, pricingConfig] = await Promise.all([
+      getRawCatalogCached(false),
       getPricingConfigAsync(),
     ]);
 
-    const catalog = catData as {
-      success?: boolean;
-      products?: Array<{
-        id: string;
-        name: string;
-        price: number;
-        available?: number | null;
-        warrantyPolicy?: string | null;
-        durationType?: string | null;
-      }>;
-    };
-
-    if (catStatus < 200 || catStatus >= 300 || !catalog?.products) {
+    if (!catalog || !catalog.products.length) {
       return NextResponse.json(
         { success: false, message: "Không thể xác thực giá sản phẩm từ kho nguồn" },
         { status: 502 }
@@ -68,6 +56,7 @@ export async function POST(req: NextRequest) {
       amount: authoritativeAmount,
       warrantyPolicy: product.warrantyPolicy,
       durationType: product.durationType,
+      warrantyDays: product.warrantyDays ?? undefined,
       customerEmail: body.customerEmail ? String(body.customerEmail) : undefined,
       telegramUserId: body.telegramUserId ? Number(body.telegramUserId) : undefined,
       telegramUsername: body.telegramUsername ? String(body.telegramUsername) : undefined,

@@ -1,10 +1,10 @@
 import crypto from "crypto";
 import { EventEmitter } from "events";
 import QRCode from "qrcode";
-import { callAltivox } from "@/lib/altivox-server";
 import { dbQuery } from "@/lib/db";
 import { appendOrderToGoogleSheet } from "@/lib/google-sheets-sync";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
+import { placeOrderAtExactSource } from "@/lib/sources";
 import { notifyAdmins, sendTelegramText } from "@/lib/telegram-notify";
 import { getSheetMonthLabel, parseWarrantyDays } from "@/lib/warranty";
 
@@ -125,6 +125,7 @@ export async function createPayOsPayment(input: {
   amount: number;
   warrantyPolicy?: string | null;
   durationType?: string | null;
+  warrantyDays?: number;
   customerEmail?: string;
   telegramUserId?: number;
   telegramUsername?: string;
@@ -203,7 +204,10 @@ export async function createPayOsPayment(input: {
   // Persist pending order + payment transaction + customer into PostgreSQL
   const totalCost = input.costUnitPrice * input.quantity;
   const profitAmount = input.amount - totalCost;
-  const warrantyDays = parseWarrantyDays(input.warrantyPolicy, input.durationType);
+  const warrantyDays =
+    input.warrantyDays && input.warrantyDays > 0
+      ? input.warrantyDays
+      : parseWarrantyDays(input.warrantyPolicy, input.durationType);
   const sheetMonth = getSheetMonthLabel(new Date());
   try {
     if (input.telegramUserId) {
@@ -318,6 +322,7 @@ export async function fulfillAltivoxOrderOnce(
       customer_email: string | null;
       telegram_user_id: string | null;
       telegram_username: string | null;
+      cost_unit_price: string | null;
       total_amount: string;
       warranty_days: number | null;
       sheet_month: string | null;
@@ -355,24 +360,19 @@ export async function fulfillAltivoxOrderOnce(
       );
 
       if (claimed && claimed.rows.length > 0) {
-        const { status, data } = await callAltivox("/orders", {
-          method: "POST",
-          body: JSON.stringify({
-            productId: row.product_id,
-            quantity: row.quantity,
-            clientOrderCode: `AI_KinhBAC_${orderCode}`,
-            customerEmail: row.customer_email || undefined,
-          }),
+        const sourceResult = await placeOrderAtExactSource({
+          productId: row.product_id,
+          quantity: row.quantity,
+          clientOrderCode: `AI_KinhBAC_${orderCode}`,
+          customerEmail: row.customer_email || undefined,
+          expectedCostUnitPrice: row.cost_unit_price ? Number(row.cost_unit_price) : undefined,
         });
 
-        const d = (data || {}) as Record<string, unknown>;
-        const ok = status >= 200 && status < 300 && d.success === true;
-        const sourceCode = ok ? String(d.orderCode || `AI_KinhBAC_${orderCode}`) : null;
-        const delivered = ok && typeof d.deliveredText === "string" ? d.deliveredText : null;
+        const ok = sourceResult.success;
+        const sourceCode = ok ? sourceResult.orderCode || `AI_KinhBAC_${orderCode}` : null;
+        const delivered = ok ? sourceResult.deliveredText || null : null;
         const errMsg = !ok
-          ? typeof d.message === "string"
-            ? d.message
-            : `Đã nhận thanh toán nhưng gọi nguồn hàng thất bại (HTTP ${status})`
+          ? sourceResult.message || `Đã nhận thanh toán nhưng gọi nguồn ${sourceResult.sourceCode} thất bại`
           : null;
 
         await dbQuery(
@@ -410,8 +410,9 @@ export async function fulfillAltivoxOrderOnce(
             [buyerId, Number(row.total_amount)]
           );
 
-          // Reward referrer (+10,000 VND) on buyer's first qualifying paid order (>= 50,000 VND)
+          // Reward referrer (+5,000 VND) on buyer's first qualifying paid order (>= 50,000 VND)
           const MIN_REFERRAL_ORDER_VND = 50_000;
+          const REFERRAL_REWARD_VND = 5_000;
           if (Number(row.total_amount) >= MIN_REFERRAL_ORDER_VND) {
             const buyerRes = await dbQuery<{
               referred_by: string | null;
@@ -432,9 +433,9 @@ export async function fulfillAltivoxOrderOnce(
               await dbQuery(
                 `UPDATE customers
                  SET referral_count = referral_count + 1,
-                     reward_balance = reward_balance + 10000
+                     reward_balance = reward_balance + $2
                  WHERE telegram_user_id = $1`,
-                [referrerId]
+                [referrerId, REFERRAL_REWARD_VND]
               );
               await dbQuery(
                 `UPDATE orders SET referrer_id = $2, referral_rewarded = TRUE WHERE payos_order_code = $1`,
@@ -442,21 +443,21 @@ export async function fulfillAltivoxOrderOnce(
               );
               void sendTelegramText(
                 referrerId,
-                `Chúc mừng! Bạn bè bạn giới thiệu vừa mua đơn hàng từ 50.000đ thành công.\nBạn vừa được cộng +10.000đ vào Ví Điểm Thưởng AI Kinh Bắc!`
+                `Chúc mừng! Bạn bè bạn giới thiệu vừa mua đơn hàng từ 50.000đ thành công.\nBạn vừa được cộng +5.000đ vào Ví Điểm Thưởng AI Kinh Bắc!`
               );
             }
           }
         }
 
-        // If customer already PAID via payOS but Altivox failed (e.g. balance = 0 or out of stock), alert Admin immediately!
+        // If customer already PAID via payOS but upstream source failed, alert Admin immediately!
         if (!ok) {
           void notifyAdmins(
-            `CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ALTIVOX!\n` +
+            `CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${sourceResult.sourceCode}!\n` +
               `Mã đơn: ${row.order_code} (payOS #${orderCode})\n` +
               `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
               `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})\n` +
               `Số tiền khách đã chuyển: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-              `Lỗi từ Altivox: ${errMsg || "Không rõ"}`
+              `Lỗi từ nguồn: ${errMsg || "Không rõ"}`
           );
         }
 
@@ -478,7 +479,7 @@ export async function fulfillAltivoxOrderOnce(
 
         const result: FulfillmentResult = ok
           ? { success: true, orderCode: sourceCode || undefined, deliveredText: delivered || undefined }
-          : { success: false, refunded: Boolean(d.refunded), message: errMsg || undefined };
+          : { success: false, refunded: Boolean(sourceResult.refunded), message: errMsg || undefined };
 
         const stored = getPendingMap().get(orderCode);
         if (stored) stored.fulfillmentResult = result;
@@ -510,30 +511,25 @@ export async function fulfillAltivoxOrderOnce(
 
   stored.fulfilled = true;
   stored.fulfillmentPromise = (async () => {
-    const { status, data } = await callAltivox("/orders", {
-      method: "POST",
-      body: JSON.stringify({
-        productId: stored.productId,
-        quantity: stored.quantity,
-        clientOrderCode: `AI_KinhBAC_${orderCode}`,
-        customerEmail: stored.customerEmail,
-      }),
+    const sourceResult = await placeOrderAtExactSource({
+      productId: stored.productId,
+      quantity: stored.quantity,
+      clientOrderCode: `AI_KinhBAC_${orderCode}`,
+      customerEmail: stored.customerEmail,
+      expectedCostUnitPrice: stored.costUnitPrice,
     });
-    const d = (data || {}) as Record<string, unknown>;
-    const ok = status >= 200 && status < 300 && d.success === true;
-    const result: FulfillmentResult = ok
+    const result: FulfillmentResult = sourceResult.success
       ? {
           success: true,
-          orderCode: String(d.orderCode || `AI_KinhBAC_${orderCode}`),
-          deliveredText: typeof d.deliveredText === "string" ? d.deliveredText : undefined,
+          orderCode: sourceResult.orderCode || `AI_KinhBAC_${orderCode}`,
+          deliveredText: sourceResult.deliveredText,
         }
       : {
           success: false,
-          refunded: Boolean(d.refunded),
+          refunded: Boolean(sourceResult.refunded),
           message:
-            typeof d.message === "string"
-              ? d.message
-              : `Đã nhận thanh toán nhưng gọi nguồn hàng thất bại (HTTP ${status})`,
+            sourceResult.message ||
+            `Đã nhận thanh toán nhưng gọi nguồn ${sourceResult.sourceCode} thất bại`,
         };
     stored.fulfillmentResult = result;
     getPaymentEmitter().emit(`paid:${orderCode}`, {

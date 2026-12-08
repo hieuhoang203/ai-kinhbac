@@ -16,8 +16,12 @@ export interface SourceCategory {
   productCount: number;
 }
 
+export type SourceCode = "ALTIVOX" | "CAT_AI" | "MATRIX_DIGITAL";
+
 export interface SourceProduct {
   id: string;
+  sourceCode?: SourceCode;
+  rawProductId?: string;
   name: string;
   nameRaw?: string | null;
   description?: string | null;
@@ -35,6 +39,7 @@ export interface SourceProduct {
   durationType?: string | null;
   deliveryMode?: string | null;
   warrantyPolicy?: string | null;
+  warrantyDays?: number | null;
   isUpgradeAccount: boolean;
   requiresCustomerEmail: boolean;
   imageUrl?: string | null;
