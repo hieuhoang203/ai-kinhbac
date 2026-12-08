@@ -1161,8 +1161,11 @@ export function MiniAppStore({
                               className="product-visual"
                               style={{
                                 background:
-                                  "linear-gradient(135deg, #0d2b1b 0%, #07110c 100%)",
-                                padding: coverImage ? 0 : 16,
+                                  "radial-gradient(circle at 50% 45%, rgba(34, 197, 94, 0.14), transparent 72%), linear-gradient(135deg, #0d2b1b 0%, #07110c 100%)",
+                                padding: 16,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
                               }}
                             >
                               {coverImage ? (
@@ -1171,9 +1174,14 @@ export function MiniAppStore({
                                   src={coverImage}
                                   alt={cat.name}
                                   style={{
-                                    width: "100%",
-                                    height: "100%",
-                                    objectFit: "cover",
+                                    maxWidth: "72%",
+                                    maxHeight: "76%",
+                                    width: "auto",
+                                    height: "auto",
+                                    objectFit: "contain",
+                                    objectPosition: "center",
+                                    borderRadius: 16,
+                                    filter: "drop-shadow(0 8px 18px rgba(0, 0, 0, 0.38))",
                                     display: "block",
                                   }}
                                 />
@@ -1285,8 +1293,11 @@ export function MiniAppStore({
                               className="product-visual"
                               style={{
                                 background:
-                                  "linear-gradient(135deg, #0d2b1b 0%, #07110c 100%)",
-                                padding: product.imageUrl ? 0 : 16,
+                                  "radial-gradient(circle at 50% 45%, rgba(34, 197, 94, 0.14), transparent 72%), linear-gradient(135deg, #0d2b1b 0%, #07110c 100%)",
+                                padding: 16,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
                               }}
                               onClick={() => openProductSheet(product)}
                             >
@@ -1296,9 +1307,14 @@ export function MiniAppStore({
                                   src={product.imageUrl}
                                   alt={product.name}
                                   style={{
-                                    width: "100%",
-                                    height: "100%",
-                                    objectFit: "cover",
+                                    maxWidth: "72%",
+                                    maxHeight: "76%",
+                                    width: "auto",
+                                    height: "auto",
+                                    objectFit: "contain",
+                                    objectPosition: "center",
+                                    borderRadius: 16,
+                                    filter: "drop-shadow(0 8px 18px rgba(0, 0, 0, 0.38))",
                                     display: "block",
                                   }}
                                 />
