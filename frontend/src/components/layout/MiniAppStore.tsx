@@ -24,6 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Store,
   Upload,
@@ -101,7 +102,17 @@ export function MiniAppStore({
   initialCategories = [],
   initialProducts = [],
 }: MiniAppStoreProps) {
-  const { user, startParam, isInsideTelegram, haptic, hapticSuccess, webApp } = useTelegram();
+  const {
+    user,
+    startParam,
+    isInsideTelegram,
+    isDesktopTelegram,
+    canAddToHomeScreen,
+    addToHomeScreen,
+    haptic,
+    hapticSuccess,
+    webApp,
+  } = useTelegram();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("shop");
 
@@ -155,6 +166,20 @@ export function MiniAppStore({
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState<"ALL" | "UNREAD">("ALL");
+  const [pinBannerDismissed, setPinBannerDismissed] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setPinBannerDismissed(localStorage.getItem("aishop_pin_dismissed") === "1");
+    }
+  }, []);
+
+  const dismissPinBanner = () => {
+    setPinBannerDismissed(true);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("aishop_pin_dismissed", "1");
+    }
+  };
 
   const [toast, setToast] = useState<string | null>(null);
 
@@ -968,6 +993,56 @@ export function MiniAppStore({
                 CSKH 1-1
               </button>
             </div>
+
+            {/* Device-Aware Quick Access Banner: Mobile -> Add to Home Screen, Desktop -> Pin tip */}
+            {!pinBannerDismissed && (canAddToHomeScreen || isDesktopTelegram) && (
+              <div
+                className="panel-card"
+                style={{
+                  padding: "10px 12px",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
+                  <Smartphone size={16} color="#4ade80" style={{ flexShrink: 0 }} />
+                  {canAddToHomeScreen ? (
+                    <span style={{ color: "var(--text-secondary)" }}>
+                      Ghim shop ra màn hình chính để mở nhanh 1 chạm!
+                    </span>
+                  ) : (
+                    <span style={{ color: "var(--text-secondary)" }}>
+                      Mẹo PC: Chuột phải vào <strong>@aikinhbac_bot</strong> → Chọn{" "}
+                      <strong>Ghim (Pin)</strong> để không bị trôi shop.
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  {canAddToHomeScreen && (
+                    <button
+                      className="btn-primary"
+                      style={{ width: "auto", height: 30, padding: "0 12px", fontSize: 11.5 }}
+                      onClick={() => {
+                        haptic("medium");
+                        addToHomeScreen();
+                      }}
+                    >
+                      Thêm ngay
+                    </button>
+                  )}
+                  <button
+                    aria-label="Đóng gợi ý"
+                    style={{ color: "var(--text-muted)", padding: 4 }}
+                    onClick={dismissPinBanner}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Categories */}
             <div className="category-strip no-scrollbar">

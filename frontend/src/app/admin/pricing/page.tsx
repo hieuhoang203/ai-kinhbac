@@ -198,6 +198,7 @@ export default function AdminPricingPage() {
   const [restockAddedQty, setRestockAddedQty] = useState("10");
   const [restockStockQty, setRestockStockQty] = useState("");
   const [restockPriceVnd, setRestockPriceVnd] = useState("");
+  const [broadcastToTelegram, setBroadcastToTelegram] = useState(false);
   const [isCreatingNotif, setIsCreatingNotif] = useState(false);
 
   // Withdrawals & Customer QR state
@@ -522,6 +523,7 @@ export default function AdminPricingPage() {
       const payload = isRestock
         ? {
             type: "RESTOCK",
+            broadcastToTelegram,
             title: notifTitle.trim() || "Hàng về",
             body:
               notifBody.trim() ||
@@ -538,6 +540,7 @@ export default function AdminPricingPage() {
             title: notifTitle.trim(),
             body: notifBody.trim(),
             type: notifType,
+            broadcastToTelegram,
           };
 
       const res = await fetch("/api/admin/notifications", {
@@ -548,7 +551,11 @@ export default function AdminPricingPage() {
         },
         body: JSON.stringify(payload),
       });
-      const json = (await res.json()) as { success?: boolean; message?: string };
+      const json = (await res.json()) as {
+        success?: boolean;
+        message?: string;
+        broadcast?: { total: number; sent: number; failed: number } | null;
+      };
       if (!res.ok || !json.success) {
         showToast(json.message || "Tạo thông báo thất bại");
         return;
@@ -560,7 +567,12 @@ export default function AdminPricingPage() {
       setRestockAddedQty("10");
       setRestockStockQty("");
       setRestockPriceVnd("");
-      showToast("Đã phát thông báo lên chuông Mini App!");
+      setBroadcastToTelegram(false);
+      showToast(
+        json.broadcast
+          ? `Đã đăng thông báo & gửi Telegram tới ${json.broadcast.sent}/${json.broadcast.total} khách!`
+          : "Đã phát thông báo lên chuông Mini App!"
+      );
       await loadAllAdminData();
     } catch {
       showToast("Lỗi kết nối khi tạo thông báo");
@@ -1782,6 +1794,31 @@ export default function AdminPricingPage() {
                   </div>
                 </>
               )}
+
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  background: "var(--bg-base)",
+                  border: "1px solid var(--border-strong)",
+                  cursor: "pointer",
+                  fontSize: 13,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={broadcastToTelegram}
+                  onChange={(e) => setBroadcastToTelegram(e.target.checked)}
+                  style={{ width: 16, height: 16, accentColor: "#22c55e" }}
+                />
+                <span>
+                  <strong>Gửi tin nhắn kéo nổi lên Telegram tất cả khách hàng</strong> (kèm nút{" "}
+                  <em>Mở Cửa Hàng</em>)
+                </span>
+              </label>
 
               <button type="submit" className="btn-primary" disabled={isCreatingNotif}>
                 <Plus size={17} />

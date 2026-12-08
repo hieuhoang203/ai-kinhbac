@@ -19,12 +19,17 @@ interface TelegramWebApp {
     user?: TelegramUser;
     start_param?: string;
   };
+  platform?: string;
   colorScheme?: "light" | "dark";
   themeParams?: TelegramThemeParams;
   ready: () => void;
   expand: () => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
+  addToHomeScreen?: () => void;
+  checkHomeScreenStatus?: (
+    callback: (status: "unsupported" | "unknown" | "added" | "missed") => void
+  ) => void;
   onEvent?: (eventType: string, callback: () => void) => void;
   offEvent?: (eventType: string, callback: () => void) => void;
   HapticFeedback?: {
@@ -94,6 +99,10 @@ export function useTelegram() {
   const [user, setUser] = useState<TelegramUser | null>(null);
   const [startParam, setStartParam] = useState<string>("");
   const [colorScheme, setColorScheme] = useState<"light" | "dark">("dark");
+  const [platform, setPlatform] = useState<string>("unknown");
+  const [homeScreenStatus, setHomeScreenStatus] = useState<
+    "unsupported" | "unknown" | "added" | "missed"
+  >("unsupported");
   const [isInsideTelegram, setIsInsideTelegram] = useState(false);
 
   useEffect(() => {
@@ -107,6 +116,23 @@ export function useTelegram() {
       setColorScheme(applyTelegramTheme(tg));
     };
 
+    const detectHomeScreen = () => {
+      const plat = (tg?.platform || "").toLowerCase();
+      setPlatform(plat || "web");
+      const isMobile = plat === "ios" || plat === "android" || plat === "android_x";
+      if (isMobile && typeof tg?.addToHomeScreen === "function") {
+        if (typeof tg.checkHomeScreenStatus === "function") {
+          tg.checkHomeScreenStatus((status) => {
+            setHomeScreenStatus(status);
+          });
+        } else {
+          setHomeScreenStatus("unknown");
+        }
+      } else {
+        setHomeScreenStatus("unsupported");
+      }
+    };
+
     if (tg && tg.initData) {
       tg.ready();
       tg.expand();
@@ -115,9 +141,13 @@ export function useTelegram() {
       setStartParam(tg.initDataUnsafe?.start_param || urlStart);
       setIsInsideTelegram(true);
       syncTheme();
+      detectHomeScreen();
+      const onAdded = () => setHomeScreenStatus("added");
       tg.onEvent?.("themeChanged", syncTheme);
+      tg.onEvent?.("homeScreenAdded", onAdded);
       return () => {
         tg.offEvent?.("themeChanged", syncTheme);
+        tg.offEvent?.("homeScreenAdded", onAdded);
       };
     } else if (tg) {
       tg.ready();
@@ -125,14 +155,38 @@ export function useTelegram() {
       setWebApp(tg);
       setStartParam(urlStart);
       syncTheme();
+      detectHomeScreen();
     } else {
       setStartParam(urlStart);
+      setPlatform("web");
       syncTheme();
       const mq = window.matchMedia?.("(prefers-color-scheme: light)");
       mq?.addEventListener?.("change", syncTheme);
       return () => mq?.removeEventListener?.("change", syncTheme);
     }
   }, []);
+
+  const isMobileTelegram =
+    isInsideTelegram &&
+    (platform === "ios" || platform === "android" || platform === "android_x");
+
+  const isDesktopTelegram =
+    isInsideTelegram &&
+    (platform === "tdesktop" ||
+      platform === "macos" ||
+      platform === "web" ||
+      platform === "weba" ||
+      platform === "webk");
+
+  const canAddToHomeScreen =
+    isMobileTelegram &&
+    typeof webApp?.addToHomeScreen === "function" &&
+    homeScreenStatus !== "added" &&
+    homeScreenStatus !== "unsupported";
+
+  const addToHomeScreen = () => {
+    webApp?.addToHomeScreen?.();
+  };
 
   const haptic = (style: "light" | "medium" | "heavy" = "light") => {
     webApp?.HapticFeedback?.impactOccurred(style);
@@ -147,6 +201,12 @@ export function useTelegram() {
     user,
     startParam,
     colorScheme,
+    platform,
+    homeScreenStatus,
+    isMobileTelegram,
+    isDesktopTelegram,
+    canAddToHomeScreen,
+    addToHomeScreen,
     isInsideTelegram,
     haptic,
     hapticSuccess,

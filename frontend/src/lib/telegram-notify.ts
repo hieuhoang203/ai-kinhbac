@@ -1,9 +1,9 @@
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
 
-export async function sendTelegramText(chatId: number | string, text: string): Promise<void> {
-  if (!BOT_TOKEN || !chatId) return;
+export async function sendTelegramText(chatId: number | string, text: string): Promise<boolean> {
+  if (!BOT_TOKEN || !chatId) return false;
   try {
-    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -12,8 +12,38 @@ export async function sendTelegramText(chatId: number | string, text: string): P
       }),
       cache: "no-store",
     });
+    return res.ok;
   } catch {
-    // non-fatal
+    return false;
+  }
+}
+
+export async function sendTelegramWebAppMessage(
+  chatId: number | string,
+  text: string,
+  buttonLabel: string,
+  webAppUrl: string
+): Promise<boolean> {
+  if (!BOT_TOKEN || !chatId) return false;
+  try {
+    const payload: Record<string, unknown> = {
+      chat_id: chatId,
+      text,
+    };
+    if (webAppUrl && webAppUrl.startsWith("https://")) {
+      payload.reply_markup = {
+        inline_keyboard: [[{ text: buttonLabel, web_app: { url: webAppUrl } }]],
+      };
+    }
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 
