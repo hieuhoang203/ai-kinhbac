@@ -5,7 +5,7 @@ import { callAltivox } from "@/lib/altivox-server";
 import { dbQuery } from "@/lib/db";
 import { appendOrderToGoogleSheet } from "@/lib/google-sheets-sync";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
-import { sendTelegramText } from "@/lib/telegram-notify";
+import { notifyAdmins, sendTelegramText } from "@/lib/telegram-notify";
 import { getSheetMonthLabel, parseWarrantyDays } from "@/lib/warranty";
 
 const PAYOS_BASE_URL = process.env.PAYOS_BASE_URL || "https://api-merchant.payos.vn";
@@ -389,6 +389,18 @@ export async function fulfillAltivoxOrderOnce(
 
         if (ok && row.telegram_user_id) {
           const buyerId = Number(row.telegram_user_id);
+
+          // Send purchased product / delivered credentials directly to buyer's Telegram chat
+          void sendTelegramText(
+            buyerId,
+            `ĐẶT HÀNG THÀNH CÔNG!\n\n` +
+              `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
+              `Mã đơn: ${sourceCode || row.order_code}\n` +
+              `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+              (delivered ? `\nThông tin bàn giao:\n${delivered}\n` : "") +
+              `\nBạn có thể xem lại đơn hàng và Thẻ Bảo Hành bất cứ lúc nào trong tab Đơn hàng của Mini App!`
+          );
+
           await dbQuery(
             `UPDATE customers
              SET total_orders = total_orders + 1,
@@ -434,6 +446,18 @@ export async function fulfillAltivoxOrderOnce(
               );
             }
           }
+        }
+
+        // If customer already PAID via payOS but Altivox failed (e.g. balance = 0 or out of stock), alert Admin immediately!
+        if (!ok) {
+          void notifyAdmins(
+            `CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ALTIVOX!\n` +
+              `Mã đơn: ${row.order_code} (payOS #${orderCode})\n` +
+              `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
+              `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})\n` +
+              `Số tiền khách đã chuyển: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+              `Lỗi từ Altivox: ${errMsg || "Không rõ"}`
+          );
         }
 
         // Auto-sync paid order into monthly Google Sheet tab (non-blocking)
