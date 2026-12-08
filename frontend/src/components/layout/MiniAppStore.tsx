@@ -414,27 +414,22 @@ export function MiniAppStore({
     return () => clearInterval(t);
   }, [recentOrders.length]);
 
-  // Real-time price sync: Admin saves pricing -> SSE pushes immediately to open Mini App
+  // Refresh prices & notifications silently when user returns to the Mini App (zero idle SSE cost on Vercel)
   useEffect(() => {
-    const es = new EventSource("/api/source/pricing-events");
-    es.addEventListener("pricing-updated", () => {
-      fetchLiveData(true);
-    });
-
     const onVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
         fetchLiveData(true);
+        void fetchNotifications();
       }
     };
     window.addEventListener("focus", onVisibilityOrFocus);
     document.addEventListener("visibilitychange", onVisibilityOrFocus);
 
     return () => {
-      es.close();
       window.removeEventListener("focus", onVisibilityOrFocus);
       document.removeEventListener("visibilitychange", onVisibilityOrFocus);
     };
-  }, [fetchLiveData]);
+  }, [fetchLiveData, fetchNotifications]);
 
   // Categories that currently have live products
   const activeCategories = useMemo(() => {

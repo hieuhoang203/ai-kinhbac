@@ -24,8 +24,10 @@ public class PricingService {
 
     public long calculateSellingPrice(String productId, long costPrice) {
         Map<String, Long> overrides = parseOverrides();
-        if (overrides.containsKey(productId)) {
-            return overrides.get(productId);
+        Long override = overrides.get(productId);
+        // Anti-Loss Guard: fall back to markup formula if upstream cost >= hardcoded override
+        if (override != null && override > costPrice) {
+            return override;
         }
 
         double raw = costPrice * (1.0 + properties.markupPercent() / 100.0) + properties.markupFixed();

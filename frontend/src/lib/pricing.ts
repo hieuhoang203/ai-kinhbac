@@ -317,8 +317,10 @@ export function calculateSellingPrice(
   costPrice: number,
   cfg: PricingConfig = getPricingConfig()
 ): number {
-  if (cfg.overrides[productId] !== undefined) {
-    return cfg.overrides[productId];
+  const override = cfg.overrides[productId];
+  // Anti-Loss Guard: never sell at or below upstream cost price if source raises prices
+  if (override !== undefined && override > costPrice) {
+    return override;
   }
   return calculateFormulaPrice(costPrice, cfg);
 }

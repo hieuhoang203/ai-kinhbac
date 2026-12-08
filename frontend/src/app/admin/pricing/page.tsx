@@ -1039,12 +1039,15 @@ export default function AdminPricingPage() {
                 filteredProducts.map((p) => {
                   const formula = computeFormula(p.costPrice);
                   const rawOverride = (overrideInputs[p.id] ?? "").trim();
-                  const hasOverride = rawOverride !== "" && Number(rawOverride) > 0;
-                  const effectivePrice = hasOverride ? Math.round(Number(rawOverride)) : formula;
+                  const parsedOverride = rawOverride !== "" ? Math.round(Number(rawOverride)) : 0;
+                  const hasOverride = parsedOverride > 0;
+                  const antiLossTriggered = hasOverride && parsedOverride <= p.costPrice;
+                  const effectivePrice =
+                    hasOverride && !antiLossTriggered ? parsedOverride : formula;
                   const profit = effectivePrice - p.costPrice;
                   const marginPct =
                     p.costPrice > 0 ? ((profit / p.costPrice) * 100).toFixed(1) : "0";
-                  const isLoss = profit <= 0;
+                  const isLoss = antiLossTriggered || profit <= 0;
 
                   return (
                     <div key={p.id} className="panel-card" style={{ gap: 12 }}>
@@ -1080,8 +1083,9 @@ export default function AdminPricingPage() {
                           }
                         >
                           {isLoss ? <AlertTriangle size={12} /> : <CheckCircle2 size={12} />}
-                          Lời: {profit >= 0 ? "+" : ""}
-                          {formatVnd(profit)} ({marginPct}%)
+                          {antiLossTriggered
+                            ? `Chống lỗ bật → dùng công thức (+${formatVnd(profit)})`
+                            : `Lời: ${profit >= 0 ? "+" : ""}${formatVnd(profit)} (${marginPct}%)`}
                         </span>
                       </div>
 
