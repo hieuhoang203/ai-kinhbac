@@ -212,6 +212,7 @@ export async function syncCatalogProductsToDb(
 export async function savePricingConfigAsync(next: PricingConfig): Promise<{
   config: PricingConfig;
   persistedToDb: boolean;
+  dbError?: string;
 }> {
   const sanitizedOverrides: Record<string, number> = {};
   for (const [k, v] of Object.entries(next.overrides || {})) {
@@ -246,6 +247,7 @@ export async function savePricingConfigAsync(next: PricingConfig): Promise<{
   };
 
   let persistedToDb = false;
+  let dbError: string | undefined;
   try {
     const res = await dbQuery(
       `INSERT INTO pricing_settings (id, markup_percent, markup_fixed, round_step, updated_at)
@@ -259,31 +261,35 @@ export async function savePricingConfigAsync(next: PricingConfig): Promise<{
     );
 
     if (res) {
-      // Clear removed overrides & images, then upsert active ones
+      // Clear removed overrides & images, then bulk-upsert all active ones in 1 round-trip
       await dbQuery(
         "UPDATE product_pricing SET override_price = NULL, image_url = NULL, updated_at = NOW()"
       );
-      const allProductIds = new Set([
-        ...Object.keys(sanitizedOverrides),
-        ...Object.keys(sanitizedImages),
-      ]);
-      for (const productId of allProductIds) {
-        const overridePrice = sanitizedOverrides[productId] ?? null;
-        const imageUrl = sanitizedImages[productId] ?? null;
+      const allProductIds = Array.from(
+        new Set([
+          ...Object.keys(sanitizedOverrides),
+          ...Object.keys(sanitizedImages),
+        ])
+      );
+      if (allProductIds.length > 0) {
+        const overridePrices = allProductIds.map((id) => sanitizedOverrides[id] ?? null);
+        const imageUrls = allProductIds.map((id) => sanitizedImages[id] ?? null);
         await dbQuery(
           `INSERT INTO product_pricing (product_id, product_name, cost_price, override_price, image_url, updated_at)
-           VALUES ($1, $1, 0, $2, $3, NOW())
+           SELECT u.pid, u.pid, 0, u.oprice, u.img, NOW()
+           FROM UNNEST($1::text[], $2::bigint[], $3::text[]) AS u(pid, oprice, img)
            ON CONFLICT (product_id) DO UPDATE SET
              override_price = EXCLUDED.override_price,
              image_url = EXCLUDED.image_url,
              updated_at = NOW()`,
-          [productId, overridePrice, imageUrl]
+          [allProductIds, overridePrices, imageUrls]
         );
       }
       persistedToDb = true;
     }
   } catch (err) {
-    console.warn("DB save pricing warning:", err instanceof Error ? err.message : err);
+    dbError = err instanceof Error ? err.message : String(err);
+    console.error("DB save pricing error:", dbError);
   }
 
   globalThis.__aishopPricingConfig = config;
@@ -298,7 +304,7 @@ export async function savePricingConfigAsync(next: PricingConfig): Promise<{
   }
 
   getPricingEmitter().emit("updated", config.updatedAt || new Date().toISOString());
-  return { config, persistedToDb };
+  return { config, persistedToDb, dbError };
 }
 
 export function calculateFormulaPrice(

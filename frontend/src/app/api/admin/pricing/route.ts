@@ -87,13 +87,24 @@ export async function PUT(req: NextRequest) {
   }
 
   const current = await getPricingConfigAsync();
-  const { config, persistedToDb } = await savePricingConfigAsync({
+  const { config, persistedToDb, dbError } = await savePricingConfigAsync({
     markupPercent: body.markupPercent ?? current.markupPercent,
     markupFixed: body.markupFixed ?? current.markupFixed,
     roundStep: body.roundStep ?? current.roundStep,
     overrides: body.overrides ?? current.overrides,
     images: body.images ?? current.images ?? {},
   });
+
+  if (process.env.DATABASE_URL && !persistedToDb) {
+    return NextResponse.json(
+      {
+        success: false,
+        message: `Không thể lưu bảng giá vào PostgreSQL: ${dbError || "Lỗi kết nối DB"}`,
+        persistedToDb: false,
+      },
+      { status: 500 }
+    );
+  }
 
   return NextResponse.json({
     success: true,

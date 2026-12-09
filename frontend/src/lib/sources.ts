@@ -329,7 +329,7 @@ export async function fetchAllSourcesCatalog(): Promise<{
     ...(altivoxRes.status === "fulfilled" ? altivoxRes.value : []),
     ...(catAiRes.status === "fulfilled" ? catAiRes.value : []),
     ...(matrixRes.status === "fulfilled" ? matrixRes.value : []),
-  ];
+  ].filter((p) => p.available == null || Number(p.available) > 0);
 
   // Build clean category list directly from active merged products
   const catMap = new Map<string, SourceCategory>();
