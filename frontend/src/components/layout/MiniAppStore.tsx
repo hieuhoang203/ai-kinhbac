@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -39,6 +39,8 @@ import { formatVnd } from "@/lib/format";
 import { decodeApiResponse, encryptPayload } from "@/lib/payload-crypto";
 import { BrandSplash } from "@/components/ui/BrandSplash";
 import { ProductIcon } from "@/components/ui/ProductIcon";
+import { Pagination } from "@/components/ui/Pagination";
+import { ClampedText } from "@/components/ui/ClampedText";
 import type {
   AppNotification,
   LocalOrderHistoryItem,
@@ -55,6 +57,8 @@ import type {
 } from "@/types";
 
 type ActiveTab = "shop" | "orders" | "account";
+
+const NOTIFS_PAGE_SIZE = 10;
 
 function mapIconKey(
   product: SourceProduct
@@ -170,6 +174,8 @@ export function MiniAppStore({
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState<"ALL" | "UNREAD">("ALL");
+  const [notifPage, setNotifPage] = useState(1);
+  const notifBodyRef = useRef<HTMLDivElement>(null);
   const [pinBannerDismissed, setPinBannerDismissed] = useState(false);
   const [splashState, setSplashState] = useState<"visible" | "fading" | "hidden">("visible");
 
@@ -355,6 +361,36 @@ export function MiniAppStore({
     () => notifications.filter((n) => !n.isRead).length,
     [notifications]
   );
+
+  // Mới nhất lên đầu + lọc theo tab Tất cả / Chưa đọc
+  const filteredNotifications = useMemo(
+    () =>
+      notifications
+        .filter((n) => (notifFilter === "UNREAD" ? !n.isRead : true))
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id - a.id
+        ),
+    [notifications, notifFilter]
+  );
+
+  const notifTotalPages = Math.max(
+    1,
+    Math.ceil(filteredNotifications.length / NOTIFS_PAGE_SIZE)
+  );
+  const safeNotifPage = Math.min(notifPage, notifTotalPages);
+  const pagedNotifications = useMemo(
+    () =>
+      filteredNotifications.slice(
+        (safeNotifPage - 1) * NOTIFS_PAGE_SIZE,
+        safeNotifPage * NOTIFS_PAGE_SIZE
+      ),
+    [filteredNotifications, safeNotifPage]
+  );
+
+  useEffect(() => {
+    setNotifPage(1);
+  }, [notifFilter, isNotifOpen]);
 
   const toggleNotificationRead = async (notif: AppNotification) => {
     const nextRead = !notif.isRead;
@@ -1501,7 +1537,17 @@ export function MiniAppStore({
                       }}
                     >
                       <strong>#{item.orderCode}</strong>
-                      <span className="status-chip">{item.status}</span>
+                      <span
+                        className={`status-chip ${
+                          item.status.includes("CHỜ")
+                            ? "tone-warning"
+                            : item.status.includes("GIAO HÀNG")
+                              ? "tone-success"
+                              : "tone-info"
+                        }`}
+                      >
+                        {item.status}
+                      </span>
                     </div>
                     <div style={{ fontSize: 14, fontWeight: 700 }}>
                       {item.quantity}x {item.productName}
@@ -2058,7 +2104,7 @@ export function MiniAppStore({
               </button>
             </div>
 
-            <div className="sheet-body">
+            <div className="sheet-body" ref={notifBodyRef}>
               <div
                 style={{
                   display: "flex",
@@ -2102,8 +2148,7 @@ export function MiniAppStore({
                 )}
               </div>
 
-              {notifications.filter((n) => (notifFilter === "UNREAD" ? !n.isRead : true))
-                .length === 0 ? (
+              {filteredNotifications.length === 0 ? (
                 <div style={{ textAlign: "center", padding: "32px 12px" }}>
                   <Bell size={34} color="#4ade80" style={{ margin: "0 auto 8px", opacity: 0.7 }} />
                   <p style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
@@ -2113,9 +2158,7 @@ export function MiniAppStore({
                   </p>
                 </div>
               ) : (
-                notifications
-                  .filter((n) => (notifFilter === "UNREAD" ? !n.isRead : true))
-                  .map((n) => {
+                pagedNotifications.map((n) => {
                     const isRestockCard =
                       n.type === "RESTOCK" &&
                       n.metadata &&
@@ -2255,16 +2298,16 @@ export function MiniAppStore({
                         ) : (
                           <>
                             <strong style={{ fontSize: 14 }}>{n.title}</strong>
-                            <p
+                            <ClampedText
+                              key={`${n.id}-${safeNotifPage}`}
+                              text={n.body}
+                              lines={3}
                               style={{
                                 fontSize: 13,
                                 color: "var(--text-secondary)",
                                 lineHeight: 1.5,
-                                whiteSpace: "pre-line",
                               }}
-                            >
-                              {n.body}
-                            </p>
+                            />
                           </>
                         )}
 
@@ -2284,6 +2327,18 @@ export function MiniAppStore({
                     );
                   })
               )}
+
+              <Pagination
+                page={safeNotifPage}
+                pageSize={NOTIFS_PAGE_SIZE}
+                totalItems={filteredNotifications.length}
+                unitLabel="thông báo"
+                onPageChange={(p) => {
+                  haptic("light");
+                  setNotifPage(p);
+                  notifBodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              />
             </div>
           </div>
         </div>

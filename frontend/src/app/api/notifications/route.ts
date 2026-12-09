@@ -24,8 +24,8 @@ export async function GET(req: NextRequest) {
            LEFT JOIN notification_reads nr
              ON nr.notification_id = n.id AND nr.telegram_user_id = $1
            WHERE n.is_active = TRUE
-           ORDER BY n.created_at DESC
-           LIMIT 30`,
+           ORDER BY n.created_at DESC, n.id DESC
+           LIMIT 100`,
           [telegramUserId]
         )
       : await dbQuery<{
@@ -40,8 +40,8 @@ export async function GET(req: NextRequest) {
           `SELECT id, title, body, type, metadata, created_at, FALSE AS is_read
            FROM notifications
            WHERE is_active = TRUE
-           ORDER BY created_at DESC
-           LIMIT 30`
+           ORDER BY created_at DESC, id DESC
+           LIMIT 100`
         );
 
     const notifications = (res?.rows ?? []).map((r) => ({

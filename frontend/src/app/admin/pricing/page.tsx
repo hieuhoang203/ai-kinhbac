@@ -32,6 +32,71 @@ import {
   XCircle,
 } from "lucide-react";
 import { formatVnd } from "@/lib/format";
+import { Pagination } from "@/components/ui/Pagination";
+import { ClampedText } from "@/components/ui/ClampedText";
+
+const ORDERS_PAGE_SIZE = 10;
+const NOTIFS_PAGE_SIZE = 10;
+
+const ORDER_STATUS_FILTERS = [
+  { key: "ALL", label: "Tất cả trạng thái" },
+  { key: "PAID", label: "Đã thanh toán" },
+  { key: "PENDING", label: "Chờ thanh toán" },
+  { key: "FAILED", label: "Lỗi nguồn" },
+  { key: "ACTIVE", label: "Đang bảo hành" },
+  { key: "CLAIMED", label: "Đã bảo hành" },
+  { key: "EXPIRED", label: "Hết hạn BH" },
+] as const;
+
+type ChipTone = "success" | "warning" | "danger" | "info" | "purple" | "neutral";
+
+const TONE_ACCENT: Record<ChipTone, string> = {
+  success: "#22c55e",
+  warning: "#f59e0b",
+  danger: "#ef4444",
+  info: "#3b82f6",
+  purple: "#a855f7",
+  neutral: "#64748b",
+};
+
+function paymentStatusMeta(status: string): { label: string; tone: ChipTone } {
+  switch (status) {
+    case "PAID":
+      return { label: "Đã thanh toán", tone: "success" };
+    case "PENDING":
+      return { label: "Chờ thanh toán", tone: "warning" };
+    case "CANCELLED":
+      return { label: "Đã hủy", tone: "danger" };
+    case "EXPIRED":
+      return { label: "Hết hạn TT", tone: "neutral" };
+    default:
+      return { label: status, tone: "neutral" };
+  }
+}
+
+function fulfillmentStatusMeta(status: string): { label: string; tone: ChipTone } {
+  switch (status) {
+    case "FULFILLED":
+      return { label: "Đã giao hàng", tone: "success" };
+    case "PROCESSING":
+      return { label: "Đang xử lý", tone: "info" };
+    case "FAILED":
+      return { label: "Lỗi nguồn", tone: "danger" };
+    default:
+      return { label: "Chưa giao", tone: "neutral" };
+  }
+}
+
+function warrantyStatusMeta(status: string): { label: string; tone: ChipTone } {
+  switch (status) {
+    case "ACTIVE":
+      return { label: "Đang bảo hành", tone: "info" };
+    case "CLAIMED":
+      return { label: "Đã bảo hành", tone: "purple" };
+    default:
+      return { label: "Hết hạn BH", tone: "neutral" };
+  }
+}
 
 type AdminTab = "pricing" | "categories" | "orders" | "transactions" | "notifications" | "withdrawals";
 
@@ -200,10 +265,12 @@ export default function AdminPricingPage() {
   const [orders, setOrders] = useState<AdminOrderRow[]>([]);
   const [transactions, setTransactions] = useState<AdminTransactionRow[]>([]);
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>("ALL");
+  const [orderPage, setOrderPage] = useState(1);
   const [isExporting, setIsExporting] = useState(false);
 
   // Notifications admin state
   const [notifications, setNotifications] = useState<AdminNotificationRow[]>([]);
+  const [notifPage, setNotifPage] = useState(1);
   const [notifTitle, setNotifTitle] = useState("");
   const [notifBody, setNotifBody] = useState("");
   const [notifType, setNotifType] = useState<"ADMIN" | "RESTOCK" | "PROMO" | "SYSTEM">("ADMIN");
@@ -809,9 +876,10 @@ export default function AdminPricingPage() {
   const handleExportExcel = async () => {
     setIsExporting(true);
     try {
-      const res = await fetch("/api/admin/orders/export", {
-        headers: getAuthHeaders(),
-      });
+      const res = await fetch(
+        `/api/admin/orders/export?status=${encodeURIComponent(orderStatusFilter)}`,
+        { headers: getAuthHeaders() }
+      );
       if (!res.ok) {
         showToast("Xuất file Excel thất bại");
         return;
@@ -820,7 +888,10 @@ export default function AdminPricingPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "AI_KinhBAC_BaoHanh_TheoThang.xlsx";
+      a.download =
+        orderStatusFilter === "ALL"
+          ? "AI_KinhBAC_BaoHanh_TheoThang.xlsx"
+          : `AI_KinhBAC_BaoHanh_${orderStatusFilter}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -864,6 +935,46 @@ export default function AdminPricingPage() {
         t.status.toLowerCase().includes(q)
     );
   }, [transactions, searchQuery]);
+
+  // Reset về trang 1 khi đổi bộ lọc / tìm kiếm
+  useEffect(() => {
+    setOrderPage(1);
+  }, [selectedSheet, orderStatusFilter, searchQuery]);
+
+  const orderTotalPages = Math.max(1, Math.ceil(filteredOrders.length / ORDERS_PAGE_SIZE));
+  const safeOrderPage = Math.min(orderPage, orderTotalPages);
+  const pagedOrders = useMemo(
+    () =>
+      filteredOrders.slice(
+        (safeOrderPage - 1) * ORDERS_PAGE_SIZE,
+        safeOrderPage * ORDERS_PAGE_SIZE
+      ),
+    [filteredOrders, safeOrderPage]
+  );
+
+  const selectedStatusLabel =
+    ORDER_STATUS_FILTERS.find((s) => s.key === orderStatusFilter)?.label ?? orderStatusFilter;
+
+  // Sắp xếp thông báo mới nhất lên đầu + phân trang 10 bản ghi/trang
+  const sortedNotifications = useMemo(
+    () =>
+      [...notifications].sort(
+        (a, b) =>
+          new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || b.id - a.id
+      ),
+    [notifications]
+  );
+
+  const notifTotalPages = Math.max(1, Math.ceil(sortedNotifications.length / NOTIFS_PAGE_SIZE));
+  const safeNotifPage = Math.min(notifPage, notifTotalPages);
+  const pagedNotifications = useMemo(
+    () =>
+      sortedNotifications.slice(
+        (safeNotifPage - 1) * NOTIFS_PAGE_SIZE,
+        safeNotifPage * NOTIFS_PAGE_SIZE
+      ),
+    [sortedNotifications, safeNotifPage]
+  );
 
   if (authenticated === null) {
     return (
@@ -1843,20 +1954,17 @@ export default function AdminPricingPage() {
                 onClick={handleExportExcel}
               >
                 <Download size={15} />
-                {isExporting ? "Đang xuất..." : "Xuất Excel (.xlsx) theo tháng"}
+                {isExporting
+                  ? "Đang xuất..."
+                  : orderStatusFilter === "ALL"
+                    ? "Xuất Excel (.xlsx) theo tháng"
+                    : `Xuất Excel • ${selectedStatusLabel}`}
               </button>
             </div>
 
             {/* Status Filter */}
             <div className="category-strip no-scrollbar">
-              {[
-                { key: "ALL", label: "Tất cả trạng thái" },
-                { key: "ACTIVE", label: "Đang bảo hành" },
-                { key: "CLAIMED", label: "Đã bảo hành" },
-                { key: "EXPIRED", label: "Hết hạn BH" },
-                { key: "PAID", label: "Đã thanh toán" },
-                { key: "PENDING", label: "Chờ thanh toán" },
-              ].map((st) => (
+              {ORDER_STATUS_FILTERS.map((st) => (
                 <button
                   key={st.key}
                   className={`cat-pill ${orderStatusFilter === st.key ? "active" : ""}`}
@@ -1875,7 +1983,12 @@ export default function AdminPricingPage() {
                 </p>
               </div>
             ) : (
-              filteredOrders.map((o) => {
+              pagedOrders.map((o) => {
+                const payMeta = paymentStatusMeta(o.payment_status);
+                const fulfillMeta = fulfillmentStatusMeta(o.fulfillment_status);
+                const warrantyMeta = warrantyStatusMeta(o.effective_warranty_status);
+                const accentTone: ChipTone =
+                  o.fulfillment_status === "FAILED" ? "danger" : payMeta.tone;
                 const customerLabel =
                   o.customer_name ||
                   (o.telegram_username ? `@${o.telegram_username}` : "Khách hàng");
@@ -1886,7 +1999,11 @@ export default function AdminPricingPage() {
                     : "—";
 
                 return (
-                  <div key={o.id} className="panel-card" style={{ gap: 12 }}>
+                  <div
+                    key={o.id}
+                    className="panel-card"
+                    style={{ gap: 12, borderLeft: `4px solid ${TONE_ACCENT[accentTone]}` }}
+                  >
                     <div
                       style={{
                         display: "flex",
@@ -1912,31 +2029,21 @@ export default function AdminPricingPage() {
                       </div>
 
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                        <span className="status-chip">TT: {o.payment_status}</span>
-                        <span
-                          className="status-chip"
-                          style={
-                            o.effective_warranty_status === "EXPIRED"
-                              ? {
-                                  background: "rgba(239,68,68,0.14)",
-                                  color: "#f87171",
-                                  borderColor: "rgba(239,68,68,0.35)",
-                                }
-                              : o.effective_warranty_status === "CLAIMED"
-                                ? {
-                                    background: "rgba(245,158,11,0.14)",
-                                    color: "#fbbf24",
-                                    borderColor: "rgba(245,158,11,0.35)",
-                                  }
-                                : undefined
-                          }
-                        >
-                          <ShieldCheck size={12} />
-                          {o.effective_warranty_status === "ACTIVE"
-                            ? "Đang bảo hành"
-                            : o.effective_warranty_status === "CLAIMED"
-                              ? "Đã bảo hành"
-                              : "Hết hạn BH"}
+                        <span className={`status-chip tone-${payMeta.tone}`}>
+                          <CreditCard size={12} /> {payMeta.label}
+                        </span>
+                        {o.payment_status === "PAID" && (
+                          <span className={`status-chip tone-${fulfillMeta.tone}`}>
+                            {fulfillMeta.tone === "danger" ? (
+                              <AlertTriangle size={12} />
+                            ) : (
+                              <CheckCircle2 size={12} />
+                            )}{" "}
+                            {fulfillMeta.label}
+                          </span>
+                        )}
+                        <span className={`status-chip tone-${warrantyMeta.tone}`}>
+                          <ShieldCheck size={12} /> {warrantyMeta.label}
                         </span>
                       </div>
                     </div>
@@ -2066,6 +2173,19 @@ export default function AdminPricingPage() {
                 );
               })
             )}
+
+            <Pagination
+              page={safeOrderPage}
+              pageSize={ORDERS_PAGE_SIZE}
+              totalItems={filteredOrders.length}
+              unitLabel="đơn"
+              onPageChange={(p) => {
+                setOrderPage(p);
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+            />
           </section>
         )}
 
@@ -2332,14 +2452,14 @@ export default function AdminPricingPage() {
               <h2 className="section-title">Thông báo đã đăng ({notifications.length})</h2>
             </div>
 
-            {notifications.length === 0 ? (
+            {sortedNotifications.length === 0 ? (
               <div className="panel-card" style={{ textAlign: "center", padding: 32 }}>
                 <p style={{ color: "var(--text-secondary)", fontSize: 13.5 }}>
                   Chưa có thông báo nào được tạo.
                 </p>
               </div>
             ) : (
-              notifications.map((n) => (
+              pagedNotifications.map((n) => (
                 <div key={n.id} className="panel-card" style={{ gap: 8 }}>
                   <div
                     style={{
@@ -2362,22 +2482,35 @@ export default function AdminPricingPage() {
                       <Trash2 size={14} color="#f87171" />
                     </button>
                   </div>
-                  <p
+                  <ClampedText
+                    key={`${n.id}-${safeNotifPage}`}
+                    text={n.body}
+                    lines={3}
                     style={{
                       fontSize: 13,
                       color: "var(--text-secondary)",
-                      whiteSpace: "pre-line",
                       lineHeight: 1.5,
                     }}
-                  >
-                    {n.body}
-                  </p>
+                  />
                   <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                     Đăng lúc: {formatDateTime(n.created_at)}
                   </span>
                 </div>
               ))
             )}
+
+            <Pagination
+              page={safeNotifPage}
+              pageSize={NOTIFS_PAGE_SIZE}
+              totalItems={sortedNotifications.length}
+              unitLabel="thông báo"
+              onPageChange={(p) => {
+                setNotifPage(p);
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+            />
           </section>
         )}
         {/* TAB 5: WITHDRAWALS & CUSTOMER QR */}

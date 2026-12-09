@@ -10,6 +10,26 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const PAYMENT_LABELS: Record<string, string> = {
+  PAID: "Đã thanh toán",
+  PENDING: "Chờ thanh toán",
+  CANCELLED: "Đã hủy",
+  EXPIRED: "Hết hạn TT",
+};
+
+const FULFILLMENT_LABELS: Record<string, string> = {
+  FULFILLED: "Đã giao hàng",
+  PROCESSING: "Đang xử lý",
+  FAILED: "Lỗi nguồn",
+  PENDING: "Chưa giao",
+};
+
+const WARRANTY_LABELS: Record<"ACTIVE" | "CLAIMED" | "EXPIRED", string> = {
+  ACTIVE: "Đang bảo hành",
+  CLAIMED: "Đã bảo hành",
+  EXPIRED: "Hết hạn BH",
+};
+
 export async function GET(req: NextRequest) {
   if (!isAdminRequest(req)) {
     return NextResponse.json(
@@ -19,6 +39,10 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    // Lọc theo trạng thái đang chọn trên Admin (cùng logic lọc với giao diện):
+    // khớp payment_status, fulfillment_status hoặc trạng thái bảo hành thực tế.
+    const statusFilter = (req.nextUrl.searchParams.get("status") || "ALL").trim().toUpperCase();
+
     const res = await dbQuery<{
       order_code: string;
       source_order_code: string | null;
@@ -57,6 +81,15 @@ export async function GET(req: NextRequest) {
         warrantyStatus: row.warranty_status,
       });
 
+      if (
+        statusFilter !== "ALL" &&
+        row.payment_status !== statusFilter &&
+        row.fulfillment_status !== statusFilter &&
+        warranty.effectiveWarrantyStatus !== statusFilter
+      ) {
+        continue;
+      }
+
       const list = grouped.get(monthLabel) ?? [];
       list.push({
         "Tên khách": row.customer_name || row.telegram_username || "Khách hàng",
@@ -70,6 +103,9 @@ export async function GET(req: NextRequest) {
         "Giá sản phẩm": Number(row.total_amount),
         "BH còn lại (ngày)": warranty.remainingDays,
         "Giá bảo hành": warranty.pricePerRemainingDay,
+        "Thanh toán": PAYMENT_LABELS[row.payment_status] ?? row.payment_status,
+        "Giao hàng": FULFILLMENT_LABELS[row.fulfillment_status] ?? row.fulfillment_status,
+        "Bảo hành": WARRANTY_LABELS[warranty.effectiveWarrantyStatus],
       });
       grouped.set(monthLabel, list);
     }
@@ -81,12 +117,16 @@ export async function GET(req: NextRequest) {
         {
           "Tên khách": "",
           "Mã đơn hàng": "",
-          "Username Telegram": "",
-          "Thời gian mua hàng": "",
-          "Giá sản phẩm (VNĐ)": 0,
+          "Tele ID": "",
+          "Username Tele": "",
+          "Sản phẩm": "",
+          "Thời gian mua": "",
+          "Giá sản phẩm": 0,
           "BH còn lại (ngày)": 0,
-          "Giá trị hoàn BH (VNĐ)": 0,
-          "Giá / ngày BH còn lại (VNĐ)": 0,
+          "Giá bảo hành": 0,
+          "Thanh toán": "",
+          "Giao hàng": "",
+          "Bảo hành": "",
         },
       ]);
       XLSX.utils.book_append_sheet(workbook, emptySheet, toExcelSheetName(currentMonth));
@@ -99,12 +139,17 @@ export async function GET(req: NextRequest) {
 
     const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
 
+    const fileName =
+      statusFilter === "ALL"
+        ? "AI_KinhBAC_BaoHanh_TheoThang.xlsx"
+        : `AI_KinhBAC_BaoHanh_${statusFilter.replace(/[^A-Z_]/g, "")}.xlsx`;
+
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         "Content-Type":
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": 'attachment; filename="AI_KinhBAC_BaoHanh_TheoThang.xlsx"',
+        "Content-Disposition": `attachment; filename="${fileName}"`,
       },
     });
   } catch (err) {

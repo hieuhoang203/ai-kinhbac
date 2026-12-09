@@ -824,6 +824,121 @@ button {
   border: 1px solid rgba(34, 197, 94, 0.28);
 }
 
+/* Status chip tones (dễ phân biệt trạng thái) */
+.status-chip.tone-success {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+  border-color: rgba(34, 197, 94, 0.4);
+}
+.status-chip.tone-warning {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+.status-chip.tone-danger {
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.4);
+}
+.status-chip.tone-info {
+  background: rgba(59, 130, 246, 0.14);
+  color: #60a5fa;
+  border-color: rgba(59, 130, 246, 0.4);
+}
+.status-chip.tone-purple {
+  background: rgba(168, 85, 247, 0.14);
+  color: #c084fc;
+  border-color: rgba(168, 85, 247, 0.4);
+}
+.status-chip.tone-neutral {
+  background: rgba(148, 163, 184, 0.12);
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+html[data-theme="light"] .status-chip.tone-success { color: #047857; }
+html[data-theme="light"] .status-chip.tone-warning { color: #b45309; }
+html[data-theme="light"] .status-chip.tone-danger { color: #b91c1c; }
+html[data-theme="light"] .status-chip.tone-info { color: #1d4ed8; }
+html[data-theme="light"] .status-chip.tone-purple { color: #7e22ce; }
+html[data-theme="light"] .status-chip.tone-neutral { color: #475569; }
+
+/* Pagination */
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.pagination-info {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pagination-btn {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+}
+
+.pagination-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.pagination-btn.active {
+  background: var(--green-primary);
+  border-color: var(--green-primary);
+  color: #041108;
+}
+
+html[data-theme="light"] .pagination-btn.active {
+  color: #ffffff;
+}
+
+.pagination-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.pagination-gap {
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+
+/* Read more toggle */
+.read-more-btn {
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--green-bright);
+  padding: 0;
+}
+
+.read-more-btn:hover {
+  text-decoration: underline;
+}
+
 /* Toast Notification */
 .toast {
   position: fixed;
