@@ -77,6 +77,8 @@ const ALTIVOX_ALLOWED_PATTERNS = [
   /notion/i,
   /spotify/i,
   /eleven\s*labs?/i,
+  /grok/i,
+  /muse\s*ai/i,
 ];
 
 const CATAI_ALLOWED_PATTERNS = [/cap\s*cut/i];
@@ -564,21 +566,48 @@ export async function placeOrderAtExactSource(input: {
   const d = (data || {}) as Record<string, unknown>;
   const ok = status >= 200 && status < 300 && d.success === true;
   if (ok) {
+    let deliveredText = typeof d.deliveredText === "string" ? d.deliveredText : undefined;
+    // Strip only Altivox internal system warning sentences from deliveredText
+    // (preserve account/credential lines that may share the same line)
+    if (deliveredText) {
+      const warningPatterns = [
+        /s[oô]\s*d[ưu]\s*k[ếe]\t?n[oô]i\s*b[ăa]ng\s*0[^.]*(?:n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng)?/i,
+        /vui\s*l[òo]ng\s*n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng/i,
+        /n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n/i,
+        /top\s*up\s*(?:your\s+)?(?:source\s+)?(?:wallet|balance)/i,
+        /wallet\s+balance\s+is\s+0/i,
+        /insufficient\s+balance/i,
+        /v[ìi]\s+(?:s[ốo]|s[ốố])\s+d[ưu]\s+k[ếe]\t?n[oô]i/i,
+      ];
+      let cleaned = deliveredText;
+      for (const pattern of warningPatterns) {
+        cleaned = cleaned.replace(pattern, "");
+      }
+      // Remove leftover orphaned separators / empty parentheticals
+      cleaned = cleaned
+        .replace(/[\.\;]\s*[\.\;]/g, ".")
+        .replace(/\(\s*\)/g, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      deliveredText = cleaned || undefined;
+    }
     return {
       success: true,
       sourceCode: "ALTIVOX",
       orderCode: String(d.orderCode || input.clientOrderCode),
-      deliveredText: typeof d.deliveredText === "string" ? d.deliveredText : undefined,
+      deliveredText,
     };
   }
+
+  const errorMessage =
+    typeof d.message === "string"
+      ? d.message
+      : `ALTIVOX trả lỗi HTTP ${status}`;
 
   return {
     success: false,
     sourceCode: "ALTIVOX",
     refunded: Boolean(d.refunded),
-    message:
-      typeof d.message === "string"
-        ? d.message
-        : `ALTIVOX trả lỗi HTTP ${status}`,
+    message: errorMessage,
   };
 }

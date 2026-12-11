@@ -14,6 +14,121 @@ const PAYOS_API_KEY = process.env.PAYOS_API_KEY || "";
 const PAYOS_CHECKSUM_KEY = process.env.PAYOS_CHECKSUM_KEY || "";
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
+// Source balance endpoints configuration
+const ALTIVOX_BASE_URL = (process.env.ALTIVOX_BASE_URL || "https://api.altivoxai.com/api/v1").replace(/\/$/, "");
+const ALTIVOX_API_KEY = process.env.ALTIVOX_API_KEY || "";
+
+const CATAI_BASE_URL = (process.env.CATAI_BASE_URL || "").replace(/\/$/, "");
+const CATAI_API_KEY = process.env.CATAI_API_KEY || "";
+
+const MATRIX_BASE_URL = (process.env.MATRIX_BASE_URL || "").replace(/\/$/, "");
+const MATRIX_API_KEY = process.env.MATRIX_API_KEY || "";
+
+interface SourceBalanceInfo {
+  sourceCode: string;
+  label: string;
+  balance: number | null;
+  currency: string;
+  status: "ok" | "no_key" | "error";
+  errorMessage?: string;
+}
+
+async function fetchAltivoxBalance(): Promise<SourceBalanceInfo> {
+  if (!ALTIVOX_API_KEY) {
+    return { sourceCode: "ALTIVOX", label: "Altivox", balance: null, currency: "VND", status: "no_key" };
+  }
+  try {
+    const res = await fetch(`${ALTIVOX_BASE_URL}/internal-source/v1/balance`, {
+      headers: { "X-Source-Api-Key": ALTIVOX_API_KEY, "User-Agent": "AiShop-Fulfillment/1.0" },
+      cache: "no-store",
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.success && json.balance != null) {
+      return { sourceCode: "ALTIVOX", label: "Altivox", balance: Number(json.balance), currency: json.currency || "VND", status: "ok" };
+    }
+    return { sourceCode: "ALTIVOX", label: "Altivox", balance: null, currency: "VND", status: "error", errorMessage: json?.message || `HTTP ${res.status}` };
+  } catch (err) {
+    return { sourceCode: "ALTIVOX", label: "Altivox", balance: null, currency: "VND", status: "error", errorMessage: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function fetchCatAiBalance(): Promise<SourceBalanceInfo> {
+  if (!CATAI_API_KEY || !CATAI_BASE_URL) {
+    return { sourceCode: "CAT_AI", label: "CatAI", balance: null, currency: "VND", status: "no_key" };
+  }
+  try {
+    const res = await fetch(`${CATAI_BASE_URL}/balance`, {
+      headers: { "X-API-KEY": CATAI_API_KEY, "User-Agent": "AiShop-Fulfillment/1.0" },
+      cache: "no-store",
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.success && json.balance != null) {
+      return { sourceCode: "CAT_AI", label: "CatAI", balance: Number(json.balance), currency: json.currency || "VND", status: "ok" };
+    }
+    return { sourceCode: "CAT_AI", label: "CatAI", balance: null, currency: "VND", status: "error", errorMessage: json?.message || `HTTP ${res.status}` };
+  } catch (err) {
+    return { sourceCode: "CAT_AI", label: "CatAI", balance: null, currency: "VND", status: "error", errorMessage: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function fetchMatrixBalance(): Promise<SourceBalanceInfo> {
+  if (!MATRIX_API_KEY || !MATRIX_BASE_URL) {
+    return { sourceCode: "MATRIX_DIGITAL", label: "Matrix Digital", balance: null, currency: "VND", status: "no_key" };
+  }
+  try {
+    const res = await fetch(`${MATRIX_BASE_URL}/balance`, {
+      headers: { Authorization: `Bearer ${MATRIX_API_KEY}`, "User-Agent": "AiShop-Fulfillment/1.0" },
+      cache: "no-store",
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.success && json.balance != null) {
+      return { sourceCode: "MATRIX_DIGITAL", label: "Matrix Digital", balance: Number(json.balance), currency: json.currency || "VND", status: "ok" };
+    }
+    return { sourceCode: "MATRIX_DIGITAL", label: "Matrix Digital", balance: null, currency: "VND", status: "error", errorMessage: json?.message || `HTTP ${res.status}` };
+  } catch (err) {
+    return { sourceCode: "MATRIX_DIGITAL", label: "Matrix Digital", balance: null, currency: "VND", status: "error", errorMessage: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function fetchAllSourceBalances(): Promise<SourceBalanceInfo[]> {
+  const [altivox, catai, matrix] = await Promise.allSettled([
+    fetchAltivoxBalance(),
+    fetchCatAiBalance(),
+    fetchMatrixBalance(),
+  ]);
+
+  const results: SourceBalanceInfo[] = [];
+  if (altivox.status === "fulfilled") results.push(altivox.value);
+  if (catai.status === "fulfilled") results.push(catai.value);
+  if (matrix.status === "fulfilled") results.push(matrix.value);
+  return results;
+}
+
+/**
+ * Builds a human-readable balance summary for admin notification.
+ */
+export function formatBalanceSummary(balances: SourceBalanceInfo[]): string {
+  if (balances.length === 0) return "";
+
+  let text = "\n\n📊 Số dư ví nguồn:\n";
+  for (const b of balances) {
+    switch (b.status) {
+      case "ok":
+        text += `  • ${b.label}: ${b.balance!.toLocaleString("vi-VN")} ${b.currency}\n`;
+        if (b.balance === 0) text += `    ⚠️ Số dư bằng 0 — CẦN NẠP TIỀN NGAY!\n`;
+        else if (b.balance && b.balance < 50000) text += `    ⚠️ Số dư thấp (< 50.000đ)\n`;
+        break;
+      case "no_key":
+        text += `  • ${b.label}: Chưa cấu hình API key\n`;
+        break;
+      case "error":
+        text += `  • ${b.label}: Lỗi (${b.errorMessage || "unknown"})\n`;
+        break;
+    }
+  }
+  return text;
+}
+
 export interface PendingOrderContext {
   orderCode: number;
   description: string;
@@ -390,6 +505,31 @@ export async function fulfillAltivoxOrderOnce(
         if (ok && row.telegram_user_id) {
           const buyerId = Number(row.telegram_user_id);
 
+          // Strip only Altivox internal system warning sentences from deliveredText
+          // (preserve account/credential info that may share the same line)
+          let cleanDelivered = delivered;
+          if (cleanDelivered) {
+            const warningPatterns = [
+              /s[oô]\s*d[ưu]\s*k[ếe]\t?n[oô]i\s*b[ăa]ng\s*0[^.]*(?:n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng)?/i,
+              /vui\s*l[òo]ng\s*n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng/i,
+              /n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n/i,
+              /top\s*up\s*(?:your\s+)?(?:source\s+)?(?:wallet|balance)/i,
+              /wallet\s+balance\s+is\s+0/i,
+              /insufficient\s+balance/i,
+              /v[ìi]\s+(?:s[ốo]|s[ốố])\s*d[ưu]\s*k[ếe]\t?n[oô]i/i,
+            ];
+            let cleaned = delivered;
+            for (const pattern of warningPatterns) {
+              cleaned = cleaned.replace(pattern, "");
+            }
+            cleaned = cleaned
+              .replace(/[\.\;]\s*[\.\;]/g, ".")
+              .replace(/\(\s*\)/g, "")
+              .replace(/\n{3,}/g, "\n\n")
+              .trim();
+            cleanDelivered = cleaned || undefined;
+          }
+
           // Send purchased product / delivered credentials directly to buyer's Telegram chat
           void sendTelegramText(
             buyerId,
@@ -397,7 +537,7 @@ export async function fulfillAltivoxOrderOnce(
               `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
               `Mã đơn: ${sourceCode || row.order_code}\n` +
               `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-              (delivered ? `\nThông tin bàn giao:\n${delivered}\n` : "") +
+              (cleanDelivered ? `\nThông tin bàn giao:\n${cleanDelivered}\n` : "") +
               `\nBạn có thể xem lại đơn hàng và Thẻ Bảo Hành bất cứ lúc nào trong tab Đơn hàng của Mini App!`
           );
 
@@ -447,6 +587,20 @@ export async function fulfillAltivoxOrderOnce(
               );
             }
           }
+        }
+
+        // Fetch all source wallet balances and notify admin (non-blocking)
+        const balances = await fetchAllSourceBalances();
+        const balanceSummary = formatBalanceSummary(balances);
+        if (balanceSummary) {
+          void notifyAdmins(
+            `✅ ĐƠN THÀNH CÔNG — ${row.quantity}x ${row.product_name}\n` +
+            `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})\n` +
+            `Mã đơn: ${sourceCode || row.order_code}\n` +
+            `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+            `Nguồn: ${sourceResult.sourceCode || "N/A"}` +
+            balanceSummary
+          );
         }
 
         // If customer already PAID via payOS but upstream source failed, alert Admin immediately!
