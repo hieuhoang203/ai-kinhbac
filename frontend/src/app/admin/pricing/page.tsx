@@ -1163,134 +1163,226 @@ export default function AdminPricingPage() {
       </header>
 
       <main className="main-content">
-        {/* Top KPI Summary */}
-        <section
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-            gap: 12,
-          }}
-        >
-          <div className="panel-card" style={{ gap: 4 }}>
-            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Tổng đơn hàng</span>
-            <strong style={{ fontSize: 22 }}>
-              {summary ? summary.total_orders : orders.length}
-            </strong>
-            <span style={{ fontSize: 11.5, color: "var(--green-bright)" }}>
-              {summary ? `${summary.paid_orders} đơn đã thanh toán` : "—"}
-            </span>
-          </div>
-          <div className="panel-card" style={{ gap: 4 }}>
-            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Tổng doanh thu</span>
-            <strong style={{ fontSize: 22 }}>
-              {formatVnd(Number(summary?.total_revenue ?? 0))}
-            </strong>
-            <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-              Thu qua payOS VietQR
-            </span>
-          </div>
-          <div className="panel-card" style={{ gap: 4 }}>
-            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Tổng giá vốn nguồn</span>
-            <strong style={{ fontSize: 22 }}>
-              {formatVnd(Number(summary?.total_cost ?? 0))}
-            </strong>
-            <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-              Trừ từ ví Altivox
-            </span>
-          </div>
-          <div
-            className="panel-card"
-            style={{ gap: 4, borderColor: "var(--border-strong)" }}
-          >
-            <span style={{ fontSize: 12, color: "var(--green-bright)" }}>
-              Lợi nhuận thực nhận
-            </span>
-            <strong style={{ fontSize: 22, color: "var(--green-neon)" }}>
-              +{formatVnd(Number(summary?.total_profit ?? 0))}
-            </strong>
-            <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-              Chênh lệch giá bán - giá gốc
-            </span>
-          </div>
-        </section>
+        <div className="admin-layout">
+          {/* Vertical sidebar (desktop) */}
+          <aside className="admin-sidebar">
+            <div className="admin-sidebar-group">
+              <div className="admin-sidebar-group-title">Sản phẩm</div>
+              <button
+                className={`admin-sidebar-btn ${activeTab === "pricing" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab("pricing");
+                  setSearchQuery("");
+                }}
+              >
+                <Tag size={16} /> Bảng giá
+                <span className="admin-sidebar-badge">{products.length}</span>
+              </button>
+              <button
+                className={`admin-sidebar-btn ${activeTab === "categories" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab("categories");
+                  setSearchQuery("");
+                }}
+              >
+                <FolderKanban size={16} /> Loại sản phẩm
+                <span className="admin-sidebar-badge">{categories.length}</span>
+              </button>
+            </div>
 
-        {/* Admin Navigation Tabs */}
-        <div className="category-strip no-scrollbar">
-          <button
-            className={`cat-pill ${activeTab === "pricing" ? "active" : ""}`}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            onClick={() => {
-              setActiveTab("pricing");
-              setSearchQuery("");
-            }}
-          >
-            <Tag size={14} /> Bảng giá sản phẩm ({products.length})
-          </button>
-          <button
-            className={`cat-pill ${activeTab === "categories" ? "active" : ""}`}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            onClick={() => {
-              setActiveTab("categories");
-              setSearchQuery("");
-            }}
-          >
-            <FolderKanban size={14} /> Loại sản phẩm ({categories.length})
-          </button>
-          <button
-            className={`cat-pill ${activeTab === "orders" ? "active" : ""}`}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            onClick={() => {
-              setActiveTab("orders");
-              setSearchQuery("");
-            }}
-          >
-            <ClipboardList size={14} /> Lịch sử đơn hàng ({orders.length})
-          </button>
-          <button
-            className={`cat-pill ${activeTab === "transactions" ? "active" : ""}`}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            onClick={() => {
-              setActiveTab("transactions");
-              setSearchQuery("");
-            }}
-          >
-            <CreditCard size={14} /> Giao dịch payOS ({transactions.length})
-          </button>
-          <button
-            className={`cat-pill ${activeTab === "source-logs" ? "active" : ""}`}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            onClick={() => {
-              setActiveTab("source-logs");
-              setSearchQuery("");
-            }}
-          >
-            <Shield size={14} /> API Nguồn
-          </button>
-          <button
-            className={`cat-pill ${activeTab === "notifications" ? "active" : ""}`}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            onClick={() => {
-              setActiveTab("notifications");
-              setSearchQuery("");
-            }}
-          >
-            <Bell size={14} /> Thông báo ({notifications.length})
-          </button>
-          <button
-            className={`cat-pill ${activeTab === "withdrawals" ? "active" : ""}`}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            onClick={() => {
-              setActiveTab("withdrawals");
-              setSearchQuery("");
-            }}
-          >
-            <Wallet size={14} /> Rút tiền &amp; QR (
-            {withdrawals.filter((w) => w.status === "PENDING").length} chờ)
-          </button>
-        </div>
+            <div className="admin-sidebar-group">
+              <div className="admin-sidebar-group-title">Bán hàng</div>
+              <button
+                className={`admin-sidebar-btn ${activeTab === "orders" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab("orders");
+                  setSearchQuery("");
+                }}
+              >
+                <ClipboardList size={16} /> Đơn hàng
+                <span className="admin-sidebar-badge">{orders.length}</span>
+              </button>
+              <button
+                className={`admin-sidebar-btn ${activeTab === "transactions" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab("transactions");
+                  setSearchQuery("");
+                }}
+              >
+                <CreditCard size={16} /> Giao dịch payOS
+                <span className="admin-sidebar-badge">{transactions.length}</span>
+              </button>
+            </div>
 
-        {/* Search */}
-        <div className="search-wrap">
+            <div className="admin-sidebar-group">
+              <div className="admin-sidebar-group-title">Hệ thống</div>
+              <button
+                className={`admin-sidebar-btn ${activeTab === "source-logs" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab("source-logs");
+                  setSearchQuery("");
+                }}
+              >
+                <Shield size={16} /> API Nguồn
+              </button>
+              <button
+                className={`admin-sidebar-btn ${activeTab === "notifications" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab("notifications");
+                  setSearchQuery("");
+                }}
+              >
+                <Bell size={16} /> Thông báo
+                <span className="admin-sidebar-badge">{notifications.length}</span>
+              </button>
+              <button
+                className={`admin-sidebar-btn ${activeTab === "withdrawals" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab("withdrawals");
+                  setSearchQuery("");
+                }}
+              >
+                <Wallet size={16} /> Rút tiền &amp; QR
+                <span
+                  className={`admin-sidebar-badge ${
+                    withdrawals.filter((w) => w.status === "PENDING").length > 0 ? "warn" : ""
+                  }`}
+                >
+                  {withdrawals.filter((w) => w.status === "PENDING").length} chờ
+                </span>
+              </button>
+            </div>
+          </aside>
+
+          <div className="admin-main-col">
+            {/* Top KPI Summary */}
+            <section
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                gap: 12,
+              }}
+            >
+              <div className="panel-card" style={{ gap: 4 }}>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Tổng đơn hàng</span>
+                <strong style={{ fontSize: 22 }}>
+                  {summary ? summary.total_orders : orders.length}
+                </strong>
+                <span style={{ fontSize: 11.5, color: "var(--green-bright)" }}>
+                  {summary ? `${summary.paid_orders} đơn đã thanh toán` : "—"}
+                </span>
+              </div>
+              <div className="panel-card" style={{ gap: 4 }}>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Tổng doanh thu</span>
+                <strong style={{ fontSize: 22 }}>
+                  {formatVnd(Number(summary?.total_revenue ?? 0))}
+                </strong>
+                <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Thu qua payOS VietQR
+                </span>
+              </div>
+              <div className="panel-card" style={{ gap: 4 }}>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Tổng giá vốn nguồn</span>
+                <strong style={{ fontSize: 22 }}>
+                  {formatVnd(Number(summary?.total_cost ?? 0))}
+                </strong>
+                <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Giá vốn các nguồn
+                </span>
+              </div>
+              <div
+                className="panel-card"
+                style={{ gap: 4, borderColor: "var(--border-strong)" }}
+              >
+                <span style={{ fontSize: 12, color: "var(--green-bright)" }}>
+                  Lợi nhuận thực nhận
+                </span>
+                <strong style={{ fontSize: 22, color: "var(--green-neon)" }}>
+                  +{formatVnd(Number(summary?.total_profit ?? 0))}
+                </strong>
+                <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Chênh lệch giá bán - giá gốc
+                </span>
+              </div>
+            </section>
+
+            {/* Mobile horizontal tabs (compact fallback under 1024px) */}
+            <div className="admin-mobile-tabs no-scrollbar">
+              <button
+                className={`cat-pill ${activeTab === "pricing" ? "active" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={() => {
+                  setActiveTab("pricing");
+                  setSearchQuery("");
+                }}
+              >
+                <Tag size={14} /> Bảng giá ({products.length})
+              </button>
+              <button
+                className={`cat-pill ${activeTab === "categories" ? "active" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={() => {
+                  setActiveTab("categories");
+                  setSearchQuery("");
+                }}
+              >
+                <FolderKanban size={14} /> Loại SP ({categories.length})
+              </button>
+              <button
+                className={`cat-pill ${activeTab === "orders" ? "active" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={() => {
+                  setActiveTab("orders");
+                  setSearchQuery("");
+                }}
+              >
+                <ClipboardList size={14} /> Đơn ({orders.length})
+              </button>
+              <button
+                className={`cat-pill ${activeTab === "transactions" ? "active" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={() => {
+                  setActiveTab("transactions");
+                  setSearchQuery("");
+                }}
+              >
+                <CreditCard size={14} /> payOS ({transactions.length})
+              </button>
+              <button
+                className={`cat-pill ${activeTab === "source-logs" ? "active" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={() => {
+                  setActiveTab("source-logs");
+                  setSearchQuery("");
+                }}
+              >
+                <Shield size={14} /> API Nguồn
+              </button>
+              <button
+                className={`cat-pill ${activeTab === "notifications" ? "active" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={() => {
+                  setActiveTab("notifications");
+                  setSearchQuery("");
+                }}
+              >
+                <Bell size={14} /> Thông báo ({notifications.length})
+              </button>
+              <button
+                className={`cat-pill ${activeTab === "withdrawals" ? "active" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={() => {
+                  setActiveTab("withdrawals");
+                  setSearchQuery("");
+                }}
+              >
+                <Wallet size={14} /> Rút tiền (
+                {withdrawals.filter((w) => w.status === "PENDING").length})
+              </button>
+            </div>
+
+            {/* Search */}
+            <div className="search-wrap">
           <Search size={18} className="search-icon" />
           <input
             type="text"
@@ -3054,6 +3146,8 @@ export default function AdminPricingPage() {
             )}
           </section>
         )}
+          </div>
+        </div>
       </main>
     </div>
   );
