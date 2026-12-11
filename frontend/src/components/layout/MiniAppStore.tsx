@@ -633,10 +633,24 @@ export function MiniAppStore({
           ...prev,
         ]);
       } else {
+        // The customer has already PAID. Never surface raw source-wallet /
+        // connection errors here — show a calm, support-oriented message.
         setOrderError(
-          fulfillment.message ||
-            "Đã nhận thanh toán nhưng tạo đơn nguồn gặp lỗi. Vui lòng liên hệ hỗ trợ."
+          "Thanh toán của bạn đã được ghi nhận thành công. Đơn hàng đang được hệ thống xử lý và sẽ được giao trong tab Đơn hàng trong ít phút. Vui lòng liên hệ hỗ trợ nếu cần hỗ trợ thêm."
         );
+        setOrderHistory((prev) => [
+          {
+            orderCode: String(session.orderCode),
+            clientOrderCode: session.description,
+            productName: product.name,
+            quantity: qty,
+            totalAmount: session.amount,
+            status: "ĐANG XỬ LÝ GIAO HÀNG",
+            deliveredText: undefined,
+            createdAt: new Date().toLocaleString("vi-VN"),
+          },
+          ...prev,
+        ]);
       }
       fetchLiveData();
     },
@@ -2375,7 +2389,7 @@ export function MiniAppStore({
                         Thanh toán &amp; tạo đơn thành công!
                       </h3>
                       <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                        Mã đơn nguồn:{" "}
+                        Mã đơn:{" "}
                         <strong style={{ color: "var(--green-neon)" }}>
                           {orderResult.orderCode}
                         </strong>

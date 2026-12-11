@@ -237,7 +237,7 @@ public class PayOsService {
                 if (pending.request.telegramUserId() != null && sourceResp != null
                         && sourceResp.path("success").asBoolean(false)) {
                     String msg = "Thanh toán thành công đơn #" + orderCode + "!\n"
-                            + "Mã đơn nguồn: " + sourceResp.path("orderCode").asText("") + "\n\n"
+                            + "Mã đơn: AI_KinhBAC_" + orderCode + "\n\n"
                             + sourceResp.path("deliveredText").asText("");
                     telegramApiClient.sendMessage(pending.request.telegramUserId(), msg);
                 }

@@ -3,7 +3,7 @@ import { EventEmitter } from "events";
 import QRCode from "qrcode";
 import { dbQuery } from "@/lib/db";
 import { appendOrderToGoogleSheet } from "@/lib/google-sheets-sync";
-import { redisGetJson, redisSetJson } from "@/lib/redis";
+import { isRedisConfigured, redisGetJson, redisSetJson, redisSetNx } from "@/lib/redis";
 import { placeOrderAtExactSource } from "@/lib/sources";
 import { notifyAdmins, sendTelegramText } from "@/lib/telegram-notify";
 import { getSheetMonthLabel, parseWarrantyDays } from "@/lib/warranty";
@@ -156,6 +156,42 @@ export interface FulfillmentResult {
   deliveredText?: string;
   refunded?: boolean;
   message?: string;
+}
+
+/**
+ * Customer-facing safety net: upstream source errors (wallet balance, HTTP,
+ * connection failures) must never be shown verbatim to a paying customer.
+ * The order itself is tracked in DB/admin Telegram — the customer only sees
+ * a calm, actionable message.
+ */
+function customerSafeFulfillment(result: FulfillmentResult): FulfillmentResult {
+  if (result.success) return result;
+  const rawMessage = result.message || "";
+  const sourceError =
+    /s[ốo]\s*d[ưuu]|\bbalance\b|n[aậ]p\s*ti[ềe]n|v[íi]\s*ngu[ồo]n|insufficient|l[ôo]i\s*k[êe]t\s*n[ôo]i|HTTP\s*\d+|thi[êe]u\s*c[âa]u\s*h[ìi]nh/i.test(
+      rawMessage
+    );
+  return {
+    ...result,
+    message: sourceError
+      ? "Thanh toán của bạn đã được ghi nhận thành công. Đơn hàng đang được hệ thống xử lý và sẽ được giao trong tab Đơn hàng trong ít phút. Vui lòng liên hệ hỗ trợ nếu cần hỗ trợ thêm."
+      : rawMessage || undefined,
+  };
+}
+
+/**
+ * Distributed claim so a paid order is purchased at the source EXACTLY once,
+ * even when payOS webhook + browser status-poll fire concurrently across
+ * serverless instances. Returns true only for the single caller that acquired
+ * the lock. Null = Redis unavailable (fall back to DB claim only).
+ */
+async function claimFulfillmentLock(orderCode: number, ttlSec = 120): Promise<boolean | null> {
+  if (!isRedisConfigured()) return null;
+  try {
+    return await redisSetNx(`aishop:fulfill:lock:${orderCode}`, String(Date.now()), ttlSec);
+  } catch {
+    return null;
+  }
 }
 
 export interface PaymentPushEvent {
@@ -445,6 +481,7 @@ export async function fulfillAltivoxOrderOnce(
       source_order_code: string | null;
       delivered_text: string | null;
       error_message: string | null;
+      updated_at: string | null;
     }>("SELECT * FROM orders WHERE payos_order_code = $1", [orderCode]);
 
     if (existingRes && existingRes.rows.length > 0) {
@@ -457,9 +494,68 @@ export async function fulfillAltivoxOrderOnce(
         };
       }
       if (row.fulfillment_status === "FAILED") {
-        return {
+        // A previous attempt already contacted the source and failed. NEVER retry
+        // automatically here — for sources without idempotency (CAT_AI) a retry
+        // would be a second real purchase. Leave resolution to admin.
+        return customerSafeFulfillment({
           success: false,
+          refunded: row.delivered_text != null,
           message: row.error_message || "Đơn nguồn trước đó gặp lỗi",
+        });
+      }
+      if (row.fulfillment_status === "PROCESSING") {
+        // Crash-recovery: a PROCESSING row older than 10 minutes means the
+        // process died mid-fulfillment (source buy always finishes within 25s
+        // due to its hard timeout). Re-arm the row so it can be claimed again.
+        // For CAT_AI this is the ONLY safe retry: if the original buy had gone
+        // through, the row would already be FULFILLED — a timeout means the
+        // request never completed at the source.
+        const updatedAt = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+        const stuckFor = Date.now() - updatedAt;
+        if (!Number.isFinite(updatedAt) || updatedAt === 0 || stuckFor > 10 * 60 * 1000) {
+          const rearmed = await dbQuery(
+            `UPDATE orders
+             SET fulfillment_status = 'PENDING', updated_at = NOW()
+             WHERE payos_order_code = $1 AND fulfillment_status = 'PROCESSING'
+             RETURNING id`,
+            [orderCode]
+          );
+          if (rearmed && rearmed.rows.length > 0) {
+            void notifyAdmins(
+              `♻️ ĐƠN ${row.order_code} (payOS #${orderCode}) bị treo ở PROCESSING quá 10 phút — đã tự động cho phép thử lại giao hàng. Vui lòng kiểm tra số dư ví nguồn để đảm bảo không có đơn trùng lặp.`
+            );
+          } else {
+            return {
+              success: true,
+              orderCode: row.source_order_code || `AI_KinhBAC_${orderCode}`,
+              deliveredText:
+                row.delivered_text ||
+                "Đơn hàng của bạn đã được ghi nhận và đang được hệ thống giao. Vui lòng kiểm tra lại trong tab Đơn hàng sau ít giây.",
+            };
+          }
+        } else {
+          // Another instance (webhook or status-poll) is actively placing the
+          // source order for this payment. Do NOT place a duplicate — report
+          // progress so the customer sees a pending state instead of a fake error.
+          return {
+            success: true,
+            orderCode: row.source_order_code || `AI_KinhBAC_${orderCode}`,
+            deliveredText:
+              row.delivered_text ||
+              "Đơn hàng của bạn đã được ghi nhận và đang được hệ thống giao. Vui lòng kiểm tra lại trong tab Đơn hàng sau ít giây.",
+          };
+        }
+      }
+
+      // PENDING -> acquire distributed lock before claiming, so that on
+      // multi-instance deployments only ONE caller ever reaches the source buy.
+      const lockAcquired = await claimFulfillmentLock(orderCode);
+      if (lockAcquired === false) {
+        return {
+          success: true,
+          orderCode: `AI_KinhBAC_${orderCode}`,
+          deliveredText:
+            "Đơn hàng của bạn đã được ghi nhận và đang được hệ thống giao. Vui lòng kiểm tra lại trong tab Đơn hàng sau ít giây.",
         };
       }
 
@@ -589,19 +685,22 @@ export async function fulfillAltivoxOrderOnce(
           }
         }
 
-        // Fetch all source wallet balances and notify admin (non-blocking)
-        const balances = await fetchAllSourceBalances();
-        const balanceSummary = formatBalanceSummary(balances);
-        if (balanceSummary) {
+        // Fetch all source wallet balances and notify admin — truly non-blocking
+        // so the payOS webhook responds fast and never triggers webhook retries.
+        void (async () => {
+          const balances = await fetchAllSourceBalances();
+          const balanceSummary = formatBalanceSummary(balances);
           void notifyAdmins(
             `✅ ĐƠN THÀNH CÔNG — ${row.quantity}x ${row.product_name}\n` +
-            `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})\n` +
-            `Mã đơn: ${sourceCode || row.order_code}\n` +
-            `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-            `Nguồn: ${sourceResult.sourceCode || "N/A"}` +
-            balanceSummary
+              `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})\n` +
+              `Mã đơn: ${row.order_code}\n` +
+              `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+              `Nguồn: ${sourceResult.sourceCode || "N/A"}` +
+              balanceSummary
           );
-        }
+        })().catch(() => {
+          // balance check must never break fulfillment
+        });
 
         // If customer already PAID via payOS but upstream source failed, alert Admin immediately!
         if (!ok) {
@@ -631,9 +730,11 @@ export async function fulfillAltivoxOrderOnce(
           note: errMsg || "",
         });
 
-        const result: FulfillmentResult = ok
-          ? { success: true, orderCode: sourceCode || undefined, deliveredText: delivered || undefined }
-          : { success: false, refunded: Boolean(sourceResult.refunded), message: errMsg || undefined };
+        const result: FulfillmentResult = customerSafeFulfillment(
+          ok
+            ? { success: true, orderCode: sourceCode || undefined, deliveredText: delivered || undefined }
+            : { success: false, refunded: Boolean(sourceResult.refunded), message: errMsg || undefined }
+        );
 
         const stored = getPendingMap().get(orderCode);
         if (stored) stored.fulfillmentResult = result;
@@ -645,12 +746,26 @@ export async function fulfillAltivoxOrderOnce(
         } satisfies PaymentPushEvent);
         return result;
       }
+
+      // Claim lost the race (another caller moved PENDING -> PROCESSING between
+      // our SELECT and UPDATE). Never fall through to the in-memory buyer —
+      // that would double-charge the source wallet.
+      return {
+        success: true,
+        orderCode: `AI_KinhBAC_${orderCode}`,
+        deliveredText:
+          "Đơn hàng của bạn đã được ghi nhận và đang được hệ thống giao. Vui lòng kiểm tra lại trong tab Đơn hàng sau ít giây.",
+      };
     }
   } catch (err) {
     console.warn("DB fulfill fallback:", err instanceof Error ? err.message : err);
   }
 
-  // In-memory fallback if DB unavailable
+  // In-memory fallback if DB unavailable.
+  // CRITICAL: only place a source order if we can also win the distributed
+  // Redis lock — the webhook and the browser status-poll can hit this code
+  // concurrently, and for non-idempotent sources (CAT_AI) a second buy is a
+  // REAL second charge on the source wallet.
   const map = getPendingMap();
   let stored = map.get(orderCode);
   if (!stored && fallbackCtx && fallbackCtx.orderCode === orderCode) {
@@ -663,28 +778,41 @@ export async function fulfillAltivoxOrderOnce(
   if (stored.fulfillmentResult) return stored.fulfillmentResult;
   if (stored.fulfillmentPromise) return stored.fulfillmentPromise;
 
+  const lockAcquired = await claimFulfillmentLock(orderCode);
+  if (lockAcquired === false) {
+    // Another instance is buying at the source right now.
+    return {
+      success: true,
+      orderCode: `AI_KinhBAC_${orderCode}`,
+      deliveredText:
+        "Đơn hàng của bạn đã được ghi nhận và đang được hệ thống giao. Vui lòng kiểm tra lại trong tab Đơn hàng sau ít giây.",
+    };
+  }
+
   stored.fulfilled = true;
   stored.fulfillmentPromise = (async () => {
     const sourceResult = await placeOrderAtExactSource({
-      productId: stored.productId,
-      quantity: stored.quantity,
+      productId: stored!.productId,
+      quantity: stored!.quantity,
       clientOrderCode: `AI_KinhBAC_${orderCode}`,
-      customerEmail: stored.customerEmail,
-      expectedCostUnitPrice: stored.costUnitPrice,
+      customerEmail: stored!.customerEmail,
+      expectedCostUnitPrice: stored!.costUnitPrice,
     });
-    const result: FulfillmentResult = sourceResult.success
-      ? {
-          success: true,
-          orderCode: sourceResult.orderCode || `AI_KinhBAC_${orderCode}`,
-          deliveredText: sourceResult.deliveredText,
-        }
-      : {
-          success: false,
-          refunded: Boolean(sourceResult.refunded),
-          message:
-            sourceResult.message ||
-            `Đã nhận thanh toán nhưng gọi nguồn ${sourceResult.sourceCode} thất bại`,
-        };
+    const result: FulfillmentResult = customerSafeFulfillment(
+      sourceResult.success
+        ? {
+            success: true,
+            orderCode: sourceResult.orderCode || `AI_KinhBAC_${orderCode}`,
+            deliveredText: sourceResult.deliveredText,
+          }
+        : {
+            success: false,
+            refunded: Boolean(sourceResult.refunded),
+            message:
+              sourceResult.message ||
+              `Đã nhận thanh toán nhưng gọi nguồn ${sourceResult.sourceCode} thất bại`,
+          }
+    );
     stored.fulfillmentResult = result;
     getPaymentEmitter().emit(`paid:${orderCode}`, {
       orderCode,

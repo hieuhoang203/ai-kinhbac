@@ -98,7 +98,14 @@ function warrantyStatusMeta(status: string): { label: string; tone: ChipTone } {
   }
 }
 
-type AdminTab = "pricing" | "categories" | "orders" | "transactions" | "notifications" | "withdrawals";
+type AdminTab =
+  | "pricing"
+  | "categories"
+  | "orders"
+  | "transactions"
+  | "source-logs"
+  | "notifications"
+  | "withdrawals";
 
 interface AdminCategoryRow {
   id: number;
@@ -232,6 +239,22 @@ interface AdminTransactionRow {
   updated_at: string;
 }
 
+interface AdminSourceLogRow {
+  id: number;
+  source_code: string;
+  method: string;
+  url: string;
+  request_body: string | null;
+  request_headers: string | null;
+  response_status: number | null;
+  response_body: string | null;
+  duration_ms: number | null;
+  attempt: number;
+  order_code: string | null;
+  error: string | null;
+  created_at: string;
+}
+
 function formatDateTime(iso?: string | null): string {
   if (!iso) return "—";
   try {
@@ -290,6 +313,9 @@ export default function AdminPricingPage() {
 
   // Product Categories state
   const [categories, setCategories] = useState<AdminCategoryRow[]>([]);
+  const [sourceLogs, setSourceLogs] = useState<AdminSourceLogRow[]>([]);
+  const [sourceLogFilter, setSourceLogFilter] = useState<"ALL" | "CAT_AI" | "MATRIX_DIGITAL" | "ALTIVOX">("ALL");
+  const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
   const [categoryDrafts, setCategoryDrafts] = useState<
     Record<number, { name: string; description: string; imageUrl: string; sortOrder: number }>
   >({});
@@ -437,6 +463,32 @@ export default function AdminPricingPage() {
       })
       .catch(() => setAuthenticated(false));
   }, [loadAllAdminData]);
+
+  // Source API logs are loaded lazily when the tab is opened (and on refresh).
+  const loadSourceLogs = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/admin/source-logs?source=${sourceLogFilter}`,
+        { cache: "no-store", headers: getAuthHeaders() }
+      );
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      const json = (await res.json()) as { success?: boolean; logs?: AdminSourceLogRow[] };
+      if (res.ok && json.success) {
+        setSourceLogs(json.logs ?? []);
+      }
+    } catch {
+      // keep previous logs on transient failure
+    }
+  }, [sourceLogFilter]);
+
+  useEffect(() => {
+    if (authenticated && activeTab === "source-logs") {
+      loadSourceLogs();
+    }
+  }, [authenticated, activeTab, loadSourceLogs]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1205,6 +1257,16 @@ export default function AdminPricingPage() {
             <CreditCard size={14} /> Giao dịch payOS ({transactions.length})
           </button>
           <button
+            className={`cat-pill ${activeTab === "source-logs" ? "active" : ""}`}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            onClick={() => {
+              setActiveTab("source-logs");
+              setSearchQuery("");
+            }}
+          >
+            <Shield size={14} /> API Nguồn
+          </button>
+          <button
             className={`cat-pill ${activeTab === "notifications" ? "active" : ""}`}
             style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
             onClick={() => {
@@ -1238,7 +1300,9 @@ export default function AdminPricingPage() {
                 ? "Tìm sản phẩm để chỉnh giá bán riêng..."
                 : activeTab === "orders"
                   ? "Tìm theo mã đơn, mã nguồn, tên sản phẩm, @username..."
-                  : "Tìm theo nội dung AI_KinhBAC, mã payOS, trạng thái..."
+                  : activeTab === "source-logs"
+                    ? "Lọc log sẽ dùng bộ lọc nguồn phía trên (không cần nhập)"
+                    : "Tìm theo nội dung AI_KinhBAC, mã payOS, trạng thái..."
             }
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -2235,6 +2299,226 @@ export default function AdminPricingPage() {
                   </div>
                 </div>
               ))
+            )}
+          </section>
+        )}
+
+        {/* TAB 3.5: SOURCE API LOGS */}
+        {activeTab === "source-logs" && (
+          <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className="panel-card" style={{ gap: 10 }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 8,
+                }}
+              >
+                <div>
+                  <h2 style={{ fontSize: 16, fontWeight: 800 }}>Lịch sử gọi API Nguồn hàng</h2>
+                  <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
+                    Toàn bộ request/response CAT_AI, MATRIX, ALTIVOX — dùng để tự chẩn đoán lỗi
+                    (số dư, hết kho, HTTP...) mà không cần hỏi phía nguồn.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ height: 32, padding: "0 12px", fontSize: 12 }}
+                  onClick={loadSourceLogs}
+                >
+                  <RefreshCw size={14} /> Làm mới
+                </button>
+              </div>
+              <div className="category-strip no-scrollbar">
+                {(
+                  [
+                    { key: "ALL", label: "Tất cả" },
+                    { key: "CAT_AI", label: "CAT_AI" },
+                    { key: "MATRIX_DIGITAL", label: "MATRIX" },
+                    { key: "ALTIVOX", label: "ALTIVOX" },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.key}
+                    className={`cat-pill ${sourceLogFilter === f.key ? "active" : ""}`}
+                    onClick={() => setSourceLogFilter(f.key)}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {sourceLogs.length === 0 ? (
+              <div className="panel-card" style={{ textAlign: "center", padding: 36 }}>
+                <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>
+                  Chưa có log gọi API nguồn nào. Log sẽ xuất hiện ngay khi có đơn được thanh toán
+                  (mỗi lệnh mua/poll/evidence-check đều được ghi lại).
+                </p>
+              </div>
+            ) : (
+              sourceLogs.map((log) => {
+                const isOk =
+                  log.error == null &&
+                  log.response_status != null &&
+                  log.response_status >= 200 &&
+                  log.response_status < 400;
+                const expanded = expandedLogId === log.id;
+                return (
+                  <div
+                    key={log.id}
+                    className="panel-card"
+                    style={{ gap: 8, cursor: "pointer" }}
+                    onClick={() => setExpandedLogId(expanded ? null : log.id)}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 800,
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            background: isOk ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.15)",
+                            color: isOk ? "#22c55e" : "#ef4444",
+                          }}
+                        >
+                          {log.source_code}
+                        </span>
+                        <strong style={{ fontSize: 13.5 }}>
+                          {log.method} {log.url}
+                        </strong>
+                        {log.attempt > 1 && (
+                          <span style={{ fontSize: 11, color: "#f59e0b" }}>
+                            Lần thử #{log.attempt}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: isOk ? "#22c55e" : "#ef4444",
+                        }}
+                      >
+                        {log.error
+                          ? "LỖI KẾT NỐI"
+                          : log.response_status != null
+                            ? `HTTP ${log.response_status}`
+                            : "—"}
+                        {log.duration_ms != null ? ` • ${log.duration_ms}ms` : ""}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        gap: 14,
+                        flexWrap: "wrap",
+                        fontSize: 12,
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <span>Đơn: {log.order_code || "—"}</span>
+                      <span>Lúc: {formatDateTime(log.created_at)}</span>
+                    </div>
+                    {expanded && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        {log.request_headers && (
+                          <details>
+                            <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--text-secondary)" }}>
+                              Request headers
+                            </summary>
+                            <pre
+                              style={{
+                                whiteSpace: "pre-wrap",
+                                fontSize: 11.5,
+                                background: "#08140d",
+                                border: "1px solid var(--border-strong)",
+                                padding: 10,
+                                borderRadius: 10,
+                                marginTop: 6,
+                                maxHeight: 180,
+                                overflow: "auto",
+                              }}
+                            >
+                              {log.request_headers}
+                            </pre>
+                          </details>
+                        )}
+                        {log.request_body && (
+                          <details>
+                            <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--text-secondary)" }}>
+                              Request body
+                            </summary>
+                            <pre
+                              style={{
+                                whiteSpace: "pre-wrap",
+                                fontSize: 11.5,
+                                background: "#08140d",
+                                border: "1px solid var(--border-strong)",
+                                padding: 10,
+                                borderRadius: 10,
+                                marginTop: 6,
+                                maxHeight: 220,
+                                overflow: "auto",
+                              }}
+                            >
+                              {log.request_body}
+                            </pre>
+                          </details>
+                        )}
+                        {log.response_body && (
+                          <details>
+                            <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--text-secondary)" }}>
+                              Response body
+                            </summary>
+                            <pre
+                              style={{
+                                whiteSpace: "pre-wrap",
+                                fontSize: 11.5,
+                                background: "#08140d",
+                                border: "1px solid var(--border-strong)",
+                                padding: 10,
+                                borderRadius: 10,
+                                marginTop: 6,
+                                maxHeight: 280,
+                                overflow: "auto",
+                              }}
+                            >
+                              {log.response_body}
+                            </pre>
+                          </details>
+                        )}
+                        {log.error && (
+                          <div
+                            style={{
+                              fontSize: 12.5,
+                              color: "#fca5a5",
+                              background: "rgba(239,68,68,0.08)",
+                              border: "1px solid rgba(239,68,68,0.3)",
+                              borderRadius: 10,
+                              padding: 8,
+                            }}
+                          >
+                            Lỗi: {log.error}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </section>
         )}

@@ -35,6 +35,17 @@ export async function redisGetJson<T>(key: string): Promise<T | null> {
   }
 }
 
+export async function redisSetNx(
+  key: string,
+  value: string,
+  ttlSeconds: number
+): Promise<boolean | null> {
+  // Returns true = acquired, false = already held, null = Redis unavailable.
+  if (!isRedisConfigured()) return null;
+  const result = await redisCommand<string>(["SET", key, value, "EX", ttlSeconds, "NX"]);
+  return result === "OK";
+}
+
 export async function redisSetJson(
   key: string,
   value: unknown,
