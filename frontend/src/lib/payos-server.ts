@@ -507,7 +507,7 @@ export async function fulfillAltivoxOrderOnce(
 
           // Strip only Altivox internal system warning sentences from deliveredText
           // (preserve account/credential info that may share the same line)
-          let cleanDelivered = delivered;
+          let cleanDelivered: string | undefined = delivered ?? undefined;
           if (cleanDelivered) {
             const warningPatterns = [
               /s[oô]\s*d[ưu]\s*k[ếe]\t?n[oô]i\s*b[ăa]ng\s*0[^.]*(?:n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng)?/i,
@@ -518,7 +518,7 @@ export async function fulfillAltivoxOrderOnce(
               /insufficient\s+balance/i,
               /v[ìi]\s+(?:s[ốo]|s[ốố])\s*d[ưu]\s*k[ếe]\t?n[oô]i/i,
             ];
-            let cleaned = delivered;
+            let cleaned = cleanDelivered;
             for (const pattern of warningPatterns) {
               cleaned = cleaned.replace(pattern, "");
             }
