@@ -24,7 +24,8 @@ const FULFILLMENT_LABELS: Record<string, string> = {
   PENDING: "Chưa giao",
 };
 
-const WARRANTY_LABELS: Record<"ACTIVE" | "CLAIMED" | "EXPIRED", string> = {
+const WARRANTY_LABELS: Record<"NONE" | "ACTIVE" | "CLAIMED" | "EXPIRED", string> = {
+  NONE: "Không bảo hành",
   ACTIVE: "Đang bảo hành",
   CLAIMED: "Đã bảo hành",
   EXPIRED: "Hết hạn BH",
@@ -52,6 +53,7 @@ export async function GET(req: NextRequest) {
       product_name: string;
       quantity: number;
       total_amount: string;
+      warranty_policy: string | null;
       warranty_days: number | null;
       warranty_status: string | null;
       warranty_note: string | null;
@@ -63,7 +65,7 @@ export async function GET(req: NextRequest) {
     }>(
       `SELECT order_code, source_order_code, customer_name, telegram_username,
               telegram_user_id, product_name, quantity, total_amount,
-              warranty_days, warranty_status, warranty_note, sheet_month,
+              warranty_policy, warranty_days, warranty_status, warranty_note, sheet_month,
               payment_status, fulfillment_status, created_at, paid_at
        FROM orders
        ORDER BY created_at DESC`
@@ -76,9 +78,11 @@ export async function GET(req: NextRequest) {
       const monthLabel = row.sheet_month || getSheetMonthLabel(purchaseDate);
       const warranty = computeWarrantyMetrics({
         totalAmount: Number(row.total_amount),
-        warrantyDays: row.warranty_days ?? 30,
+        warrantyDays: row.warranty_days,
         purchaseDate,
         warrantyStatus: row.warranty_status,
+        productName: row.product_name,
+        warrantyPolicy: row.warranty_policy,
       });
 
       if (
@@ -101,8 +105,8 @@ export async function GET(req: NextRequest) {
           timeZone: "Asia/Ho_Chi_Minh",
         }),
         "Giá sản phẩm": Number(row.total_amount),
-        "BH còn lại (ngày)": warranty.remainingDays,
-        "Giá bảo hành": warranty.pricePerRemainingDay,
+        "BH còn lại": warranty.remainingDisplay,
+        "Giá bảo hành": warranty.hasWarranty ? warranty.pricePerRemainingDay : 0,
         "Thanh toán": PAYMENT_LABELS[row.payment_status] ?? row.payment_status,
         "Giao hàng": FULFILLMENT_LABELS[row.fulfillment_status] ?? row.fulfillment_status,
         "Bảo hành": WARRANTY_LABELS[warranty.effectiveWarrantyStatus],

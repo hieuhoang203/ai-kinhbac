@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dbQuery } from "@/lib/db";
 import { notifyAdmins } from "@/lib/telegram-notify";
+import { parseWarrantySpec } from "@/lib/warranty";
 
 export async function POST(req: NextRequest) {
   try {
@@ -22,6 +23,41 @@ export async function POST(req: NextRequest) {
         { success: false, message: "Vui lòng nhập mô tả lỗi cần bảo hành" },
         { status: 400 }
       );
+    }
+
+    // Reject warranty claims for non-warranty (NW / KBH) products
+    if (body.productName && !parseWarrantySpec({ productName: body.productName }).hasWarranty) {
+      return NextResponse.json(
+        { success: false, message: "Sản phẩm này không áp dụng chế độ bảo hành." },
+        { status: 400 }
+      );
+    }
+
+    if (body.orderId) {
+      const orderCheck = await dbQuery<{
+        product_name: string | null;
+        warranty_policy: string | null;
+        warranty_days: number | null;
+        warranty_status: string | null;
+      }>(
+        `SELECT product_name, warranty_policy, warranty_days, warranty_status
+         FROM orders WHERE id = $1 LIMIT 1`,
+        [body.orderId]
+      );
+      const ord = orderCheck?.rows[0];
+      if (ord) {
+        const spec = parseWarrantySpec({
+          productName: ord.product_name,
+          warrantyPolicy: ord.warranty_policy,
+          storedWarrantyDays: ord.warranty_days,
+        });
+        if (!spec.hasWarranty || ord.warranty_status === "NONE") {
+          return NextResponse.json(
+            { success: false, message: "Sản phẩm này không áp dụng chế độ bảo hành." },
+            { status: 400 }
+          );
+        }
+      }
     }
 
     await dbQuery(

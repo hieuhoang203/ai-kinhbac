@@ -2,6 +2,7 @@ import { callAltivox } from "@/lib/altivox-server";
 import { normalizeSupplierDelivery } from "@/lib/delivery-normalizer";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
 import { logSourceApiCall, safeHeaders } from "@/lib/source-api-log";
+import { parseWarrantySpec } from "@/lib/warranty";
 import type { SourceCategory, SourceCode, SourceProduct } from "@/types";
 
 const LAST_GOOD_TTL_SEC = 24 * 60 * 60; // 24 hours resilience fallback per supplier
@@ -114,20 +115,7 @@ function stripHtml(html?: string | null): string | null {
 }
 
 function inferWarrantyPolicyFromName(name: string, warrantyDays?: number | null): string | null {
-  if (warrantyDays && warrantyDays > 0) {
-    if (warrantyDays >= 360) return "bh12m";
-    if (warrantyDays >= 175) return "bh6m";
-    if (warrantyDays >= 85) return "bh3m";
-    if (warrantyDays >= 28) return "bh1m";
-    return `${warrantyDays}d`;
-  }
-  const lower = name.toLowerCase();
-  if (/12\s*th|1\s*n[ăa]m/.test(lower)) return "bh12m";
-  if (/6\s*th/.test(lower)) return "bh6m";
-  if (/3\s*th/.test(lower)) return "bh3m";
-  if (/1\s*th|30\s*d/.test(lower)) return "bh1m";
-  if (/7\s*d|7\s*ng/.test(lower)) return "7d";
-  return null;
+  return parseWarrantySpec({ productName: name, storedWarrantyDays: warrantyDays }).code;
 }
 
 export function parseSourceFromProductId(productId: string): {
@@ -240,9 +228,17 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
                       categoryPath: ["YouTube"],
                     }
                   : {};
+        const warrantySpec = parseWarrantySpec({
+          productName: p.name || p.nameRaw,
+          warrantyPolicy: p.warrantyPolicy,
+          durationType: p.durationType,
+          storedWarrantyDays: p.warrantyDays,
+        });
         return {
           ...p,
           ...normalizedCategory,
+          warrantyPolicy: warrantySpec.code,
+          warrantyDays: warrantySpec.warrantyDays,
           sourceCode: "ALTIVOX" as const,
           rawProductId: p.id,
         };

@@ -18,6 +18,7 @@ export async function GET(req: NextRequest) {
       product_name: string;
       quantity: number;
       total_amount: string;
+      warranty_policy: string | null;
       warranty_days: number | null;
       warranty_status: string | null;
       payment_status: string;
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
       paid_at: Date | null;
     }>(
       `SELECT id, order_code, source_order_code, product_name, quantity, total_amount,
-              warranty_days, warranty_status, payment_status, fulfillment_status,
+              warranty_policy, warranty_days, warranty_status, payment_status, fulfillment_status,
               customer_email, delivered_text, created_at, paid_at
        FROM orders
        WHERE telegram_user_id = $1
@@ -41,9 +42,11 @@ export async function GET(req: NextRequest) {
       const purchaseDate = r.paid_at || r.created_at;
       const warranty = computeWarrantyMetrics({
         totalAmount: Number(r.total_amount),
-        warrantyDays: r.warranty_days ?? 30,
+        warrantyDays: r.warranty_days,
         purchaseDate,
         warrantyStatus: r.warranty_status,
+        productName: r.product_name,
+        warrantyPolicy: r.warranty_policy,
       });
 
       return {
@@ -63,6 +66,12 @@ export async function GET(req: NextRequest) {
         customerEmail: r.customer_email || undefined,
         deliveredText: r.delivered_text || undefined,
         createdAt: new Date(purchaseDate).toLocaleString("vi-VN"),
+        hasWarranty: warranty.hasWarranty,
+        warrantyLabel: warranty.warrantyLabel,
+        warrantyUnit: warranty.warrantyUnit,
+        remainingDisplay: warranty.remainingDisplay,
+        usedDisplay: warranty.usedDisplay,
+        remainingPercent: warranty.remainingPercent,
         warrantyDays: warranty.warrantyDays,
         daysUsed: warranty.daysUsed,
         remainingDays: warranty.remainingDays,

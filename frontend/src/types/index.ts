@@ -93,11 +93,17 @@ export interface LocalOrderHistoryItem {
   customerEmail?: string;
   deliveredText?: string;
   createdAt: string;
+  hasWarranty?: boolean;
+  warrantyLabel?: string;
+  warrantyUnit?: "NONE" | "H" | "D" | "W" | "M" | "Y";
+  remainingDisplay?: string;
+  usedDisplay?: string;
+  remainingPercent?: number;
   warrantyDays?: number;
   daysUsed?: number;
   remainingDays?: number;
   warrantyRefundValue?: number;
-  warrantyStatus?: "ACTIVE" | "CLAIMED" | "EXPIRED";
+  warrantyStatus?: "NONE" | "ACTIVE" | "CLAIMED" | "EXPIRED";
 }
 
 export interface ReferralInfo {

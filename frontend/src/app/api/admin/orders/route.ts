@@ -81,14 +81,23 @@ export async function GET(req: NextRequest) {
 
       const warranty = computeWarrantyMetrics({
         totalAmount: Number(o.total_amount),
-        warrantyDays: o.warranty_days ?? 30,
+        warrantyDays: o.warranty_days,
         purchaseDate,
         warrantyStatus: o.warranty_status,
+        productName: o.product_name,
+        warrantyPolicy: o.warranty_policy,
       });
 
       return {
         ...o,
         sheet_month: sheetMonth,
+        has_warranty: warranty.hasWarranty,
+        warranty_label: warranty.warrantyLabel,
+        warranty_unit: warranty.warrantyUnit,
+        remaining_display: warranty.remainingDisplay,
+        used_display: warranty.usedDisplay,
+        remaining_percent: warranty.remainingPercent,
+        unit_label: warranty.unitLabel,
         warranty_days: warranty.warrantyDays,
         days_used: warranty.daysUsed,
         remaining_days: warranty.remainingDays,

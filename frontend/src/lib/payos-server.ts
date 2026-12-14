@@ -6,7 +6,7 @@ import { appendOrderToGoogleSheet } from "@/lib/google-sheets-sync";
 import { isRedisConfigured, redisGetJson, redisSetJson, redisSetNx } from "@/lib/redis";
 import { placeOrderAtExactSource } from "@/lib/sources";
 import { notifyAdmins, sendTelegramText } from "@/lib/telegram-notify";
-import { getSheetMonthLabel, parseWarrantyDays } from "@/lib/warranty";
+import { getSheetMonthLabel, parseWarrantySpec } from "@/lib/warranty";
 
 const PAYOS_BASE_URL = process.env.PAYOS_BASE_URL || "https://api-merchant.payos.vn";
 const PAYOS_CLIENT_ID = process.env.PAYOS_CLIENT_ID || "";
@@ -393,10 +393,14 @@ export async function createPayOsPayment(input: {
   // Persist pending order + payment transaction + customer into PostgreSQL
   const totalCost = input.costUnitPrice * input.quantity;
   const profitAmount = input.amount - totalCost;
-  const warrantyDays =
-    input.warrantyDays && input.warrantyDays > 0
-      ? input.warrantyDays
-      : parseWarrantyDays(input.warrantyPolicy, input.durationType);
+  const warrantySpec = parseWarrantySpec({
+    productName: input.productName,
+    warrantyPolicy: input.warrantyPolicy,
+    durationType: input.durationType,
+    storedWarrantyDays: input.warrantyDays,
+  });
+  const warrantyDays = warrantySpec.warrantyDays;
+  const initialWarrantyStatus = warrantySpec.hasWarranty ? "ACTIVE" : "NONE";
   const sheetMonth = getSheetMonthLabel(new Date());
   try {
     if (input.telegramUserId) {
@@ -418,7 +422,7 @@ export async function createPayOsPayment(input: {
         total_cost, total_amount, profit_amount, customer_email,
         warranty_policy, warranty_days, warranty_status, sheet_month,
         payment_status, fulfillment_status
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'ACTIVE',$17,'PENDING','PENDING')
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'PENDING','PENDING')
       ON CONFLICT (payos_order_code) DO NOTHING`,
       [
         `AI_KinhBAC_${orderCode}`,
@@ -435,8 +439,9 @@ export async function createPayOsPayment(input: {
         input.amount,
         profitAmount,
         input.customerEmail || null,
-        input.warrantyPolicy || null,
+        input.warrantyPolicy || warrantySpec.code,
         warrantyDays,
+        initialWarrantyStatus,
         sheetMonth,
       ]
     );
@@ -796,6 +801,10 @@ export async function fulfillAltivoxOrderOnce(
         );
 
         // Google Sheet monthly sync
+        const sheetWarrantySpec = parseWarrantySpec({
+          productName: row.product_name,
+          storedWarrantyDays: row.warranty_days,
+        });
         postTasks.push(
           appendOrderToGoogleSheet({
             sheetMonth: row.sheet_month || getSheetMonthLabel(new Date()),
@@ -807,8 +816,12 @@ export async function fulfillAltivoxOrderOnce(
             productName: `${row.quantity}x ${row.product_name}`,
             purchaseDate: new Date().toISOString(),
             totalAmount: Number(row.total_amount),
-            warrantyDays: row.warranty_days ?? 30,
-            warrantyStatus: ok ? "Đang bảo hành" : "Chờ xử lý nguồn",
+            warrantyDays: sheetWarrantySpec.warrantyDays,
+            warrantyStatus: !sheetWarrantySpec.hasWarranty
+              ? "Không bảo hành"
+              : ok
+                ? "Đang bảo hành"
+                : "Chờ xử lý nguồn",
             note: errMsg || "",
           })
         );

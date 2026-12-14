@@ -48,6 +48,7 @@ const ORDER_STATUS_FILTERS = [
   { key: "ACTIVE", label: "Đang bảo hành" },
   { key: "CLAIMED", label: "Đã bảo hành" },
   { key: "EXPIRED", label: "Hết hạn BH" },
+  { key: "NONE", label: "Không BH" },
 ] as const;
 
 type ChipTone = "success" | "warning" | "danger" | "info" | "purple" | "neutral";
@@ -91,6 +92,8 @@ function fulfillmentStatusMeta(status: string): { label: string; tone: ChipTone 
 
 function warrantyStatusMeta(status: string): { label: string; tone: ChipTone } {
   switch (status) {
+    case "NONE":
+      return { label: "Không bảo hành", tone: "neutral" };
     case "ACTIVE":
       return { label: "Đang bảo hành", tone: "info" };
     case "CLAIMED":
@@ -209,13 +212,20 @@ interface AdminOrderRow {
   total_amount: string | number;
   profit_amount: string | number;
   warranty_policy: string | null;
+  has_warranty?: boolean;
+  warranty_label?: string;
+  warranty_unit?: "NONE" | "H" | "D" | "W" | "M" | "Y";
+  remaining_display?: string;
+  used_display?: string;
+  remaining_percent?: number;
+  unit_label?: "giờ" | "ngày";
   warranty_days: number;
   days_used: number;
   remaining_days: number;
   daily_price: number;
   warranty_refund_value: number;
   price_per_remaining_day: number;
-  effective_warranty_status: "ACTIVE" | "CLAIMED" | "EXPIRED";
+  effective_warranty_status: "NONE" | "ACTIVE" | "CLAIMED" | "EXPIRED";
   warranty_note: string | null;
   sheet_month: string;
   customer_email: string | null;
@@ -2433,31 +2443,76 @@ export default function AdminPricingPage() {
                         <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
                           Thời gian BH còn lại
                         </div>
-                        <div
-                          style={{
-                            fontSize: 16,
-                            fontWeight: 800,
-                            color: o.remaining_days > 0 ? "var(--green-neon)" : "#f87171",
-                            marginTop: 2,
-                          }}
-                        >
-                          {o.remaining_days} / {o.warranty_days} ngày
-                        </div>
-                        <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                          Đã dùng {o.days_used} ngày
-                        </div>
+                        {o.has_warranty === false || o.effective_warranty_status === "NONE" ? (
+                          <>
+                            <div
+                              style={{
+                                fontSize: 14.5,
+                                fontWeight: 800,
+                                color: "var(--text-muted)",
+                                marginTop: 2,
+                              }}
+                            >
+                              Không bảo hành
+                            </div>
+                            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                              Sản phẩm không áp dụng BH
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div
+                              style={{
+                                fontSize: 16,
+                                fontWeight: 800,
+                                color:
+                                  (o.remaining_percent ?? (o.remaining_days > 0 ? 1 : 0)) > 0
+                                    ? "var(--green-neon)"
+                                    : "#f87171",
+                                marginTop: 2,
+                              }}
+                            >
+                              {o.remaining_display || `${o.remaining_days} / ${o.warranty_days} ngày`}
+                            </div>
+                            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                              {o.used_display || `Đã dùng ${o.days_used} ngày`}
+                              {o.warranty_label ? ` • Gói ${o.warranty_label}` : ""}
+                            </div>
+                          </>
+                        )}
                       </div>
 
                       <div className="hero-stat-box" style={{ borderColor: "var(--border-strong)" }}>
                         <div style={{ fontSize: 11, color: "var(--green-bright)" }}>
                           Giá bảo hành / hoàn lại
                         </div>
-                        <div style={{ fontSize: 15.5, fontWeight: 800, marginTop: 2 }}>
-                          {formatVnd(o.warranty_refund_value)}
-                        </div>
-                        <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                          Giá / ngày còn lại: {formatVnd(o.price_per_remaining_day)}
-                        </div>
+                        {o.has_warranty === false || o.effective_warranty_status === "NONE" ? (
+                          <>
+                            <div
+                              style={{
+                                fontSize: 15,
+                                fontWeight: 700,
+                                color: "var(--text-muted)",
+                                marginTop: 2,
+                              }}
+                            >
+                              —
+                            </div>
+                            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                              Không áp dụng hoàn BH
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div style={{ fontSize: 15.5, fontWeight: 800, marginTop: 2 }}>
+                              {formatVnd(o.warranty_refund_value)}
+                            </div>
+                            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                              Giá / {o.unit_label || "ngày"} còn lại:{" "}
+                              {formatVnd(o.price_per_remaining_day)}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -2496,15 +2551,17 @@ export default function AdminPricingPage() {
                         >
                           {editingCredOrderId === o.id ? "Đóng sửa TK" : "Sửa thông tin TK"}
                         </button>
-                        <button
-                          className="btn-secondary"
-                          style={{ height: 32, padding: "0 12px", fontSize: 12 }}
-                          onClick={() => handleToggleWarranty(o)}
-                        >
-                          {o.effective_warranty_status === "CLAIMED"
-                            ? "Đặt lại Đang BH"
-                            : "Đánh dấu Đã bảo hành"}
-                        </button>
+                        {o.has_warranty !== false && o.effective_warranty_status !== "NONE" && (
+                          <button
+                            className="btn-secondary"
+                            style={{ height: 32, padding: "0 12px", fontSize: 12 }}
+                            onClick={() => handleToggleWarranty(o)}
+                          >
+                            {o.effective_warranty_status === "CLAIMED"
+                              ? "Đặt lại Đang BH"
+                              : "Đánh dấu Đã bảo hành"}
+                          </button>
+                        )}
                       </div>
                     </div>
 

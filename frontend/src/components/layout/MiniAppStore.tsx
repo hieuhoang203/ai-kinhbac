@@ -38,6 +38,7 @@ import {
 import { useTelegram } from "@/hooks/useTelegram";
 import { formatVnd } from "@/lib/format";
 import { decodeApiResponse, encryptPayload } from "@/lib/payload-crypto";
+import { parseWarrantySpec } from "@/lib/warranty";
 import { BrandSplash } from "@/components/ui/BrandSplash";
 import { ProductIcon } from "@/components/ui/ProductIcon";
 import { Pagination } from "@/components/ui/Pagination";
@@ -87,16 +88,12 @@ function mapIconKey(
   return "package";
 }
 
-function formatWarranty(policy?: string | null): string | null {
-  if (!policy) return null;
-  const map: Record<string, string> = {
-    bh1m: "BH 1 tháng",
-    bh3m: "BH 3 tháng",
-    bh6m: "BH 6 tháng",
-    bh12m: "BH 12 tháng",
-    full: "BH trọn gói",
-  };
-  return map[policy.toLowerCase()] ?? policy.toUpperCase();
+function formatWarranty(policy?: string | null, productName?: string | null): string | null {
+  if (!policy && !productName) return null;
+  if (policy && policy.toLowerCase() === "full") return "BH trọn gói";
+  const spec = parseWarrantySpec({ productName, warrantyPolicy: policy });
+  if (!spec.hasWarranty) return "Không bảo hành";
+  return `BH ${spec.label}`;
 }
 
 function formatDeliveryMode(mode?: string | null): string {
@@ -1587,7 +1584,7 @@ export function MiniAppStore({
                   ) : (
                     <div className="product-grid">
                       {pagedProducts.map((product) => {
-                        const warranty = formatWarranty(product.warrantyPolicy);
+                        const warranty = formatWarranty(product.warrantyPolicy, product.name);
                         const inStock = product.available == null || product.available > 0;
                         return (
                           <article key={product.id} className="product-card">
@@ -1800,9 +1797,29 @@ export function MiniAppStore({
               </div>
             ) : (
               pagedOrderHistory.map((item) => {
-                const totalDays = item.warrantyDays ?? 30;
+                const fallbackSpec = parseWarrantySpec({
+                  productName: item.productName,
+                  storedWarrantyDays: item.warrantyDays,
+                });
+                const hasWarranty =
+                  item.hasWarranty !== undefined
+                    ? item.hasWarranty
+                    : item.warrantyStatus !== "NONE" && fallbackSpec.hasWarranty;
+                const totalDays = item.warrantyDays ?? fallbackSpec.warrantyDays;
                 const remDays = item.remainingDays ?? totalDays;
-                const pct = Math.max(0, Math.min(100, Math.round((remDays / totalDays) * 100)));
+                const pct =
+                  item.remainingPercent !== undefined
+                    ? item.remainingPercent
+                    : totalDays > 0
+                      ? Math.max(0, Math.min(100, Math.round((remDays / totalDays) * 100)))
+                      : 0;
+                const warrantyLabel = item.warrantyLabel || fallbackSpec.label;
+                const remainingDisplay =
+                  item.remainingDisplay ||
+                  (hasWarranty ? `${remDays} / ${totalDays} ngày` : "Không bảo hành");
+                const canClaimWarranty =
+                  hasWarranty &&
+                  (item.warrantyStatus ? item.warrantyStatus === "ACTIVE" : pct > 0);
                 const isClaimingThis = claimingOrderCode === item.orderCode;
 
                 return (
@@ -1834,109 +1851,136 @@ export function MiniAppStore({
                     </div>
 
                     {/* Digital Warranty Card */}
-                    <div
-                      style={{
-                        background: "linear-gradient(135deg, #0b2015 0%, #07100b 100%)",
-                        border: "1px solid var(--border-strong)",
-                        borderRadius: 12,
-                        padding: 12,
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 8,
-                      }}
-                    >
+                    {hasWarranty ? (
                       <div
                         style={{
+                          background: "linear-gradient(135deg, #0b2015 0%, #07100b 100%)",
+                          border: "1px solid var(--border-strong)",
+                          borderRadius: 12,
+                          padding: 12,
                           display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          fontSize: 12,
-                        }}
-                      >
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 5,
-                            color: "var(--green-bright)",
-                            fontWeight: 700,
-                          }}
-                        >
-                          <ShieldCheck size={14} /> Thẻ Bảo Hành Điện Tử
-                        </span>
-                        <strong style={{ color: remDays > 0 ? "var(--green-neon)" : "#f87171" }}>
-                          Còn {remDays}/{totalDays} ngày
-                        </strong>
-                      </div>
-
-                      <div
-                        style={{
-                          height: 6,
-                          borderRadius: 99,
-                          background: "rgba(255,255,255,0.08)",
-                          overflow: "hidden",
+                          flexDirection: "column",
+                          gap: 8,
                         }}
                       >
                         <div
                           style={{
-                            width: `${pct}%`,
-                            height: "100%",
-                            background: "linear-gradient(90deg, #10b981, #00e676)",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            fontSize: 12,
+                            gap: 6,
+                            flexWrap: "wrap",
                           }}
-                        />
-                      </div>
-
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          fontSize: 11.5,
-                          color: "var(--text-secondary)",
-                          flexWrap: "wrap",
-                          gap: 6,
-                        }}
-                      >
-                        <span>
-                          Giá trị bảo vệ:{" "}
-                          <strong>{formatVnd(item.warrantyRefundValue ?? item.totalAmount)}</strong>
-                        </span>
-                        {remDays > 0 && (
-                          <button
-                            className="btn-secondary"
-                            style={{ height: 28, padding: "0 10px", fontSize: 11.5 }}
-                            onClick={() => {
-                              setClaimingOrderCode(isClaimingThis ? null : item.orderCode);
-                              setClaimReason("");
+                        >
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 5,
+                              color: "var(--green-bright)",
+                              fontWeight: 700,
                             }}
                           >
-                            <ShieldAlert size={13} color="#4ade80" /> Yêu cầu bảo hành
-                          </button>
+                            <ShieldCheck size={14} /> Bảo hành ({warrantyLabel})
+                          </span>
+                          <strong style={{ color: pct > 0 ? "var(--green-neon)" : "#f87171" }}>
+                            {item.warrantyStatus === "CLAIMED"
+                              ? "Đã bảo hành"
+                              : `Còn ${remainingDisplay}`}
+                          </strong>
+                        </div>
+
+                        <div
+                          style={{
+                            height: 6,
+                            borderRadius: 99,
+                            background: "rgba(255,255,255,0.08)",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: `${pct}%`,
+                              height: "100%",
+                              background: "linear-gradient(90deg, #10b981, #00e676)",
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            fontSize: 11.5,
+                            color: "var(--text-secondary)",
+                            flexWrap: "wrap",
+                            gap: 6,
+                          }}
+                        >
+                          <span>
+                            Giá trị bảo vệ:{" "}
+                            <strong>{formatVnd(item.warrantyRefundValue ?? item.totalAmount)}</strong>
+                          </span>
+                          {canClaimWarranty && (
+                            <button
+                              className="btn-secondary"
+                              style={{ height: 28, padding: "0 10px", fontSize: 11.5 }}
+                              onClick={() => {
+                                setClaimingOrderCode(isClaimingThis ? null : item.orderCode);
+                                setClaimReason("");
+                              }}
+                            >
+                              <ShieldAlert size={13} color="#4ade80" /> Yêu cầu bảo hành
+                            </button>
+                          )}
+                        </div>
+
+                        {canClaimWarranty && isClaimingThis && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+                            <textarea
+                              rows={2}
+                              className="search-input"
+                              style={{ height: "auto", padding: "8px 10px", fontSize: 12.5 }}
+                              placeholder="Mô tả lỗi bạn đang gặp (vd: tài khoản bị mất Premium)..."
+                              value={claimReason}
+                              onChange={(e) => setClaimReason(e.target.value)}
+                            />
+                            <button
+                              className="btn-primary"
+                              style={{ height: 36, fontSize: 12.5 }}
+                              disabled={isSubmittingClaim}
+                              onClick={() => handleSubmitWarrantyClaim(item)}
+                            >
+                              <Send size={13} />
+                              {isSubmittingClaim ? "Đang gửi tới Admin..." : "Gửi yêu cầu bảo hành ngay"}
+                            </button>
+                          </div>
                         )}
                       </div>
-
-                      {isClaimingThis && (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
-                          <textarea
-                            rows={2}
-                            className="search-input"
-                            style={{ height: "auto", padding: "8px 10px", fontSize: 12.5 }}
-                            placeholder="Mô tả lỗi bạn đang gặp (vd: tài khoản bị mất Premium)..."
-                            value={claimReason}
-                            onChange={(e) => setClaimReason(e.target.value)}
-                          />
-                          <button
-                            className="btn-primary"
-                            style={{ height: 36, fontSize: 12.5 }}
-                            disabled={isSubmittingClaim}
-                            onClick={() => handleSubmitWarrantyClaim(item)}
-                          >
-                            <Send size={13} />
-                            {isSubmittingClaim ? "Đang gửi tới Admin..." : "Gửi yêu cầu bảo hành ngay"}
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    ) : (
+                      <div
+                        style={{
+                          background: "rgba(148, 163, 184, 0.08)",
+                          border: "1px solid var(--border-subtle)",
+                          borderRadius: 10,
+                          padding: "8px 12px",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          fontSize: 12,
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <ShieldAlert size={13} /> Sản phẩm không áp dụng bảo hành
+                        </span>
+                        <span className="status-chip tone-neutral" style={{ fontSize: 10.5 }}>
+                          Không BH
+                        </span>
+                      </div>
+                    )}
 
                     {/* Thông tin tài khoản (Username / Password / Tài khoản nâng cấp) */}
                     <AccountCredentialsBox
@@ -2780,10 +2824,17 @@ export function MiniAppStore({
                       <span style={{ fontSize: 22, fontWeight: 800, color: "var(--green-neon)" }}>
                         {formatVnd(selectedProduct.price)}
                       </span>
-                      {formatWarranty(selectedProduct.warrantyPolicy) && (
-                        <span className="status-chip">
+                      {formatWarranty(selectedProduct.warrantyPolicy, selectedProduct.name) && (
+                        <span
+                          className={`status-chip ${
+                            formatWarranty(selectedProduct.warrantyPolicy, selectedProduct.name) ===
+                            "Không bảo hành"
+                              ? "tone-neutral"
+                              : ""
+                          }`}
+                        >
                           <ShieldCheck size={12} />{" "}
-                          {formatWarranty(selectedProduct.warrantyPolicy)}
+                          {formatWarranty(selectedProduct.warrantyPolicy, selectedProduct.name)}
                         </span>
                       )}
                       {selectedProduct.available != null && (
