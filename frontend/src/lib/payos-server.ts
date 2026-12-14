@@ -697,12 +697,12 @@ export async function fulfillAltivoxOrderOnce(
           postTasks.push(
             sendTelegramText(
               buyerId,
-              `ĐẶT HÀNG THÀNH CÔNG!\n\n` +
-                `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
-                `Mã đơn: ${sourceCode || row.order_code}\n` +
-                `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-                (cleanDelivered ? `\nThông tin tài khoản:\n${cleanDelivered}\n` : "") +
-                `\nCảm ơn bạn đã tin tưởng và mua hàng tại AI Kinh Bắc! Bạn có thể xem lại thông tin tài khoản và Thẻ Bảo Hành bất cứ lúc nào trong tab Đơn hàng của Mini App.`
+              `🎉 ĐẶT HÀNG THÀNH CÔNG!\n\n` +
+                `📦 Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
+                `🧾 Mã đơn: ${sourceCode || row.order_code}\n` +
+                `💰 Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+                (cleanDelivered ? `\n🔑 Thông tin tài khoản:\n${cleanDelivered}\n` : "") +
+                `\n💚 Cảm ơn bạn đã tin tưởng AI Kinh Bắc!`
             )
           );
 

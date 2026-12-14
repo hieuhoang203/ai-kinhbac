@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ClipboardList,
   Copy,
+  Download,
   ExternalLink,
   Gift,
   Link2,
@@ -937,6 +938,83 @@ export function MiniAppStore({
   const copyText = (text: string) => {
     navigator.clipboard?.writeText(text);
     showToast("Đã sao chép!");
+  };
+
+  const handleDownloadQr = async (session: PayOsPaymentSession) => {
+    const fileName = `AI_KinhBAC_QR_${session.orderCode}.png`;
+    const qrApiUrl = session.qrCode
+      ? `${window.location.origin}/api/payments/qr?data=${encodeURIComponent(session.qrCode)}&orderCode=${encodeURIComponent(String(session.orderCode))}`
+      : "";
+
+    // 1. Native Telegram Mini App download (Bot API 8.0+ on iOS & Android)
+    const tgWebApp = (
+      window as unknown as {
+        Telegram?: {
+          WebApp?: {
+            downloadFile?: (
+              params: { url: string; file_name: string },
+              callback?: (accepted: boolean) => void
+            ) => void;
+          };
+        };
+      }
+    ).Telegram?.WebApp;
+
+    if (tgWebApp?.downloadFile && qrApiUrl && window.location.protocol === "https:") {
+      try {
+        tgWebApp.downloadFile({ url: qrApiUrl, file_name: fileName }, (accepted) => {
+          if (accepted) {
+            showToast("Đã tải ảnh mã QR!");
+          }
+        });
+        return;
+      } catch {
+        // fall through to Web Share / Blob download
+      }
+    }
+
+    try {
+      const sourceUrl = qrApiUrl || session.qrDataUrl;
+      if (!sourceUrl) {
+        showToast("Không tìm thấy ảnh mã QR để tải");
+        return;
+      }
+      const res = await fetch(sourceUrl);
+      const blob = await res.blob();
+
+      // 2. Mobile Web Share API (allows direct "Save Image" to Photos on iOS/Android)
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        const file = new File([blob], fileName, { type: "image/png" });
+        if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({
+              files: [file],
+              title: `Mã VietQR - ${session.description}`,
+            });
+            showToast("Đã mở lưu/chia sẻ ảnh mã QR!");
+            return;
+          } catch (shareErr) {
+            if (shareErr instanceof Error && shareErr.name === "AbortError") {
+              return;
+            }
+            // fall through to standard download
+          }
+        }
+      }
+
+      // 3. Standard browser / desktop download
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+      showToast("Đã tải ảnh mã QR!");
+    } catch {
+      showToast("Không thể tải ảnh QR, bạn có thể nhấn giữ ảnh để lưu");
+    }
   };
 
   const handleSubmitWarrantyClaim = async (order: LocalOrderHistoryItem) => {
@@ -2574,6 +2652,22 @@ export function MiniAppStore({
                       <QrCode size={180} color="#060908" />
                     )}
                   </div>
+
+                  {(paymentSession.qrDataUrl || paymentSession.qrCode) && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{
+                        height: 36,
+                        padding: "0 16px",
+                        fontSize: 13,
+                        borderRadius: 999,
+                      }}
+                      onClick={() => handleDownloadQr(paymentSession)}
+                    >
+                      <Download size={15} /> Tải ảnh QR
+                    </button>
+                  )}
 
                   <div className="status-chip">
                     <Loader2 size={13} />

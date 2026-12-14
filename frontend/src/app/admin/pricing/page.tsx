@@ -327,7 +327,7 @@ export default function AdminPricingPage() {
   // Product Categories state
   const [categories, setCategories] = useState<AdminCategoryRow[]>([]);
   const [sourceLogs, setSourceLogs] = useState<AdminSourceLogRow[]>([]);
-  const [sourceLogFilter, setSourceLogFilter] = useState<"ALL" | "CAT_AI" | "YUMIKO_SHOP" | "MATRIX_DIGITAL" | "ALTIVOX">("ALL");
+  const [sourceLogFilter, setSourceLogFilter] = useState<"ALTIVOX" | "ALL">("ALTIVOX");
   const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
   const [categoryDrafts, setCategoryDrafts] = useState<
     Record<number, { name: string; description: string; imageUrl: string; sortOrder: number }>
@@ -2682,8 +2682,8 @@ export default function AdminPricingPage() {
                 <div>
                   <h2 style={{ fontSize: 16, fontWeight: 800 }}>Lịch sử gọi API Nguồn hàng</h2>
                   <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                    Toàn bộ request/response CAT_AI, YUMIKO_SHOP, ALTIVOX, MATRIX — dùng để tự chẩn đoán lỗi
-                    (số dư, hết kho, HTTP...) mà không cần hỏi phía nguồn.
+                    Toàn bộ request/response nguồn ALTIVOX — dùng để tự chẩn đoán lỗi (số dư, hết
+                    kho, HTTP...) mà không cần hỏi phía nguồn.
                   </p>
                 </div>
                 <button
@@ -2698,11 +2698,8 @@ export default function AdminPricingPage() {
               <div className="category-strip no-scrollbar">
                 {(
                   [
-                    { key: "ALL", label: "Tất cả" },
-                    { key: "YUMIKO_SHOP", label: "YUMIKO_SHOP" },
-                    { key: "CAT_AI", label: "CAT_AI" },
                     { key: "ALTIVOX", label: "ALTIVOX" },
-                    { key: "MATRIX_DIGITAL", label: "MATRIX" },
+                    { key: "ALL", label: "Tất cả" },
                   ] as const
                 ).map((f) => (
                   <button
