@@ -36,7 +36,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { ClampedText } from "@/components/ui/ClampedText";
 import { AccountCredentialsBox } from "@/components/ui/AccountCredentialsBox";
 
-const ADMIN_PAGE_SIZE = 10;
+const ADMIN_PAGE_SIZE = 5;
 const ORDERS_PAGE_SIZE = ADMIN_PAGE_SIZE;
 const NOTIFS_PAGE_SIZE = ADMIN_PAGE_SIZE;
 

@@ -185,18 +185,29 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
           .filter(Boolean)
           .join(" ");
         const isGemini = /gemini/i.test(hay);
-        return {
-          ...p,
-          ...(isGemini
+        const isGrok = /grok/i.test(hay);
+        const normalizedCategory = isGemini
+          ? {
+              categoryId: "cat_gemini",
+              category: "Gemini",
+              categoryName: "Gemini",
+              parentCategoryId: null,
+              parentCategoryName: null,
+              categoryPath: ["Gemini"],
+            }
+          : isGrok
             ? {
-                categoryId: "cat_gemini",
-                category: "Gemini",
-                categoryName: "Gemini",
+                categoryId: "cat_grok",
+                category: "Grok",
+                categoryName: "Grok",
                 parentCategoryId: null,
                 parentCategoryName: null,
-                categoryPath: ["Gemini"],
+                categoryPath: ["Grok"],
               }
-            : {}),
+            : {};
+        return {
+          ...p,
+          ...normalizedCategory,
           sourceCode: "ALTIVOX" as const,
           rawProductId: p.id,
         };

@@ -59,7 +59,10 @@ import type {
 
 type ActiveTab = "shop" | "orders" | "account";
 
-const NOTIFS_PAGE_SIZE = 10;
+const CATS_PAGE_SIZE = 4;
+const PRODUCTS_PAGE_SIZE = 10;
+const USER_DEFAULT_PAGE_SIZE = 5;
+const NOTIFS_PAGE_SIZE = USER_DEFAULT_PAGE_SIZE;
 
 function mapIconKey(
   product: SourceProduct
@@ -135,6 +138,10 @@ export function MiniAppStore({
   // Filters (null = Category Grid view, string = Drill-down into selected category)
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [catPage, setCatPage] = useState(1);
+  const [productPage, setProductPage] = useState(1);
+  const [orderPage, setOrderPage] = useState(1);
+  const [withdrawPage, setWithdrawPage] = useState(1);
 
   // Selected product & payOS QR checkout sheet
   const [selectedProduct, setSelectedProduct] = useState<SourceProduct | null>(null);
@@ -539,6 +546,77 @@ export function MiniAppStore({
       return matchCat && matchSearch;
     });
   }, [products, selectedCategory, searchQuery]);
+
+  const catTotalPages = Math.max(1, Math.ceil(activeCategories.length / CATS_PAGE_SIZE));
+  const safeCatPage = Math.min(catPage, catTotalPages);
+  const pagedCategories = useMemo(
+    () =>
+      activeCategories.slice(
+        (safeCatPage - 1) * CATS_PAGE_SIZE,
+        safeCatPage * CATS_PAGE_SIZE
+      ),
+    [activeCategories, safeCatPage]
+  );
+
+  const productTotalPages = Math.max(1, Math.ceil(filteredProducts.length / PRODUCTS_PAGE_SIZE));
+  const safeProductPage = Math.min(productPage, productTotalPages);
+  const pagedProducts = useMemo(
+    () =>
+      filteredProducts.slice(
+        (safeProductPage - 1) * PRODUCTS_PAGE_SIZE,
+        safeProductPage * PRODUCTS_PAGE_SIZE
+      ),
+    [filteredProducts, safeProductPage]
+  );
+
+  const filteredOrderHistory = useMemo(() => {
+    const q = orderSearchQuery.trim().toLowerCase();
+    if (!q) return orderHistory;
+    return orderHistory.filter(
+      (item) =>
+        item.orderCode.toLowerCase().includes(q) ||
+        item.productName.toLowerCase().includes(q) ||
+        (item.customerEmail ?? "").toLowerCase().includes(q) ||
+        (item.deliveredText ?? "").toLowerCase().includes(q)
+    );
+  }, [orderHistory, orderSearchQuery]);
+
+  const orderTotalPages = Math.max(
+    1,
+    Math.ceil(filteredOrderHistory.length / USER_DEFAULT_PAGE_SIZE)
+  );
+  const safeOrderPage = Math.min(orderPage, orderTotalPages);
+  const pagedOrderHistory = useMemo(
+    () =>
+      filteredOrderHistory.slice(
+        (safeOrderPage - 1) * USER_DEFAULT_PAGE_SIZE,
+        safeOrderPage * USER_DEFAULT_PAGE_SIZE
+      ),
+    [filteredOrderHistory, safeOrderPage]
+  );
+
+  const walletWithdrawals = wallet?.withdrawals ?? [];
+  const withdrawTotalPages = Math.max(
+    1,
+    Math.ceil(walletWithdrawals.length / USER_DEFAULT_PAGE_SIZE)
+  );
+  const safeWithdrawPage = Math.min(withdrawPage, withdrawTotalPages);
+  const pagedWithdrawals = useMemo(
+    () =>
+      walletWithdrawals.slice(
+        (safeWithdrawPage - 1) * USER_DEFAULT_PAGE_SIZE,
+        safeWithdrawPage * USER_DEFAULT_PAGE_SIZE
+      ),
+    [walletWithdrawals, safeWithdrawPage]
+  );
+
+  useEffect(() => {
+    setProductPage(1);
+  }, [selectedCategory, searchQuery]);
+
+  useEffect(() => {
+    setOrderPage(1);
+  }, [orderSearchQuery]);
 
   const openProductSheet = (product: SourceProduct) => {
     haptic("light");
@@ -1180,7 +1258,7 @@ export function MiniAppStore({
                     </div>
                   ) : (
                     <div className="product-grid">
-                      {activeCategories.map((cat) => {
+                      {pagedCategories.map((cat) => {
                         const sampleProduct = products.find(
                           (p) => p.categoryId === cat.id || p.category === cat.name
                         );
@@ -1286,6 +1364,20 @@ export function MiniAppStore({
                       })}
                     </div>
                   )}
+
+                  <Pagination
+                    page={safeCatPage}
+                    pageSize={CATS_PAGE_SIZE}
+                    totalItems={activeCategories.length}
+                    unitLabel="loại"
+                    onPageChange={(p) => {
+                      haptic("light");
+                      setCatPage(p);
+                      if (typeof window !== "undefined") {
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }
+                    }}
+                  />
                 </>
               ) : (
                 <>
@@ -1335,7 +1427,7 @@ export function MiniAppStore({
                     </div>
                   ) : (
                     <div className="product-grid">
-                      {filteredProducts.map((product) => {
+                      {pagedProducts.map((product) => {
                         const warranty = formatWarranty(product.warrantyPolicy);
                         const inStock = product.available == null || product.available > 0;
                         return (
@@ -1416,6 +1508,20 @@ export function MiniAppStore({
                   })}
                 </div>
               )}
+
+                  <Pagination
+                    page={safeProductPage}
+                    pageSize={PRODUCTS_PAGE_SIZE}
+                    totalItems={filteredProducts.length}
+                    unitLabel="gói"
+                    onPageChange={(p) => {
+                      haptic("light");
+                      setProductPage(p);
+                      if (typeof window !== "undefined") {
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }
+                    }}
+                  />
                 </>
               )}
             </section>
@@ -1522,19 +1628,14 @@ export function MiniAppStore({
                   Xem sản phẩm
                 </button>
               </div>
+            ) : filteredOrderHistory.length === 0 ? (
+              <div className="panel-card" style={{ alignItems: "center", padding: "28px 16px" }}>
+                <p style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
+                  Không tìm thấy đơn hàng nào phù hợp.
+                </p>
+              </div>
             ) : (
-              orderHistory
-                .filter((item) => {
-                  const q = orderSearchQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    item.orderCode.toLowerCase().includes(q) ||
-                    item.productName.toLowerCase().includes(q) ||
-                    (item.customerEmail ?? "").toLowerCase().includes(q) ||
-                    (item.deliveredText ?? "").toLowerCase().includes(q)
-                  );
-                })
-                .map((item) => {
+              pagedOrderHistory.map((item) => {
                 const totalDays = item.warrantyDays ?? 30;
                 const remDays = item.remainingDays ?? totalDays;
                 const pct = Math.max(0, Math.min(100, Math.round((remDays / totalDays) * 100)));
@@ -1703,6 +1804,20 @@ export function MiniAppStore({
                 );
               })
             )}
+
+            <Pagination
+              page={safeOrderPage}
+              pageSize={USER_DEFAULT_PAGE_SIZE}
+              totalItems={filteredOrderHistory.length}
+              unitLabel="đơn"
+              onPageChange={(p) => {
+                haptic("light");
+                setOrderPage(p);
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+            />
           </section>
         )}
 
@@ -1919,7 +2034,7 @@ export function MiniAppStore({
                   }}
                 >
                   <strong style={{ fontSize: 13 }}>Lịch sử rút tiền của bạn</strong>
-                  {wallet.withdrawals.map((w) => (
+                  {pagedWithdrawals.map((w) => (
                     <div
                       key={w.id}
                       style={{
@@ -1970,6 +2085,16 @@ export function MiniAppStore({
                       </span>
                     </div>
                   ))}
+                  <Pagination
+                    page={safeWithdrawPage}
+                    pageSize={USER_DEFAULT_PAGE_SIZE}
+                    totalItems={walletWithdrawals.length}
+                    unitLabel="lệnh rút"
+                    onPageChange={(p) => {
+                      haptic("light");
+                      setWithdrawPage(p);
+                    }}
+                  />
                 </div>
               )}
             </div>
