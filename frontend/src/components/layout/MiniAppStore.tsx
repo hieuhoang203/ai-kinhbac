@@ -148,6 +148,8 @@ export function MiniAppStore({
   const [orderError, setOrderError] = useState<string | null>(null);
   const [paymentSession, setPaymentSession] = useState<PayOsPaymentSession | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<string>("PENDING");
+  const paymentStatusRef = useRef<string>("PENDING");
+  const [qrSecondsLeft, setQrSecondsLeft] = useState<number>(180);
   const [isCheckingPayment, setIsCheckingPayment] = useState(false);
   const checkingPaymentRef = useRef(false);
   const [orderResult, setOrderResult] = useState<SourceOrderResponse | null>(null);
@@ -684,13 +686,47 @@ export function MiniAppStore({
 
       setPaymentSession(data);
       setPaymentStatus(data.status || "PENDING");
+      setQrSecondsLeft(180);
       haptic("medium");
     } catch {
-      setOrderError("Không thể kết nối cổng thanh toán payOS. Vui lòng thử lại.");
+      setOrderError("Không thể kết nối cổng thanh toán. Vui lòng thử lại.");
     } finally {
       setIsOrdering(false);
     }
   };
+
+  useEffect(() => {
+    paymentStatusRef.current = paymentStatus;
+  }, [paymentStatus]);
+
+  // Auto-expire & close VietQR modal after 3 minutes (180s) if still unpaid
+  useEffect(() => {
+    if (!paymentSession || orderResult) return;
+
+    const QR_TTL_MS = 180_000;
+    const expiresAt = Date.now() + QR_TTL_MS;
+    setQrSecondsLeft(180);
+
+    const timer = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      setQrSecondsLeft(remaining);
+
+      if (remaining <= 0) {
+        // Never interrupt if payment was already received and account is being fetched
+        if (paymentStatusRef.current === "PROCESSING" || paymentStatusRef.current === "PAID") {
+          return;
+        }
+        clearInterval(timer);
+        setPaymentSession(null);
+        setSelectedProduct(null);
+        setPaymentStatus("PENDING");
+        setOrderError(null);
+        showToast("Mã QR đã hết hiệu lực (3 phút). Vui lòng tạo lại đơn mới.");
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [paymentSession?.orderCode, orderResult]);
 
   const applyFulfillmentResult = useCallback(
     (
@@ -2789,6 +2825,26 @@ export function MiniAppStore({
                         <strong>{paymentSession.accountName}</strong>
                       </div>
                     )}
+
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        fontSize: 13,
+                      }}
+                    >
+                      <span style={{ color: "var(--text-secondary)" }}>Hiệu lực mã QR</span>
+                      <strong
+                        style={{
+                          color: qrSecondsLeft <= 30 ? "#f87171" : "var(--green-bright)",
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        {String(Math.floor(qrSecondsLeft / 60)).padStart(2, "0")}:
+                        {String(qrSecondsLeft % 60).padStart(2, "0")}
+                      </strong>
+                    </div>
                   </div>
 
                   {orderError && (
