@@ -1,6 +1,5 @@
 import crypto from "crypto";
 import { EventEmitter } from "events";
-import QRCode from "qrcode";
 import { dbQuery } from "@/lib/db";
 import { appendOrderToGoogleSheet } from "@/lib/google-sheets-sync";
 import { isRedisConfigured, redisGetJson, redisSetJson, redisSetNx } from "@/lib/redis";
@@ -8,11 +7,18 @@ import { placeOrderAtExactSource } from "@/lib/sources";
 import { notifyAdmins, sendTelegramText } from "@/lib/telegram-notify";
 import { getSheetMonthLabel, parseWarrantySpec } from "@/lib/warranty";
 
-const PAYOS_BASE_URL = process.env.PAYOS_BASE_URL || "https://api-merchant.payos.vn";
-const PAYOS_CLIENT_ID = process.env.PAYOS_CLIENT_ID || "";
-const PAYOS_API_KEY = process.env.PAYOS_API_KEY || "";
-const PAYOS_CHECKSUM_KEY = process.env.PAYOS_CHECKSUM_KEY || "";
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+const SEPAY_BANK_CODE = (process.env.SEPAY_BANK_CODE || "MB").trim();
+const SEPAY_ACCOUNT_NUMBER = (process.env.SEPAY_ACCOUNT_NUMBER || "").trim();
+const SEPAY_ACCOUNT_NAME = (process.env.SEPAY_ACCOUNT_NAME || "").trim();
+const SEPAY_SECRET_KEY = (
+  process.env.SEPAY_SECRET_KEY ||
+  process.env.SEPAY_WEBHOOK_API_KEY ||
+  ""
+).trim();
+const SEPAY_API_TOKEN = (process.env.SEPAY_API_TOKEN || SEPAY_SECRET_KEY || "").trim();
+const SEPAY_API_BASE = "https://my.sepay.vn/userapi";
+const ORDER_TOKEN_SECRET =
+  SEPAY_SECRET_KEY || process.env.ADMIN_SESSION_SECRET || "aishop-sepay-order-token";
 
 // Source balance endpoints configuration (3 active suppliers: Altivox, CatAI, Yumiko Shop)
 const ALTIVOX_BASE_URL = (process.env.ALTIVOX_BASE_URL || "https://api.altivoxai.com/api/v1").replace(/\/+$/, "");
@@ -289,20 +295,36 @@ export function hmacSha256(data: string, key: string): string {
 
 function signOrderToken(ctx: PendingOrderContext): string {
   const payload = Buffer.from(JSON.stringify(ctx), "utf8").toString("base64url");
-  const sig = hmacSha256(payload, PAYOS_CHECKSUM_KEY || "fallback");
+  const sig = hmacSha256(payload, ORDER_TOKEN_SECRET);
   return `${payload}.${sig}`;
 }
 
 export function verifyOrderToken(token?: string): PendingOrderContext | null {
   if (!token || !token.includes(".")) return null;
   const [payload, sig] = token.split(".");
-  const expected = hmacSha256(payload, PAYOS_CHECKSUM_KEY || "fallback");
+  const expected = hmacSha256(payload, ORDER_TOKEN_SECRET);
   if (sig !== expected) return null;
   try {
     return JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as PendingOrderContext;
   } catch {
     return null;
   }
+}
+
+export function buildSepayQrUrl(params: {
+  accountNumber: string;
+  bankCode: string;
+  amount: number;
+  description: string;
+}): string {
+  const qs = new URLSearchParams({
+    acc: params.accountNumber,
+    bank: params.bankCode,
+    amount: String(Math.round(params.amount)),
+    des: params.description,
+    template: "compact",
+  });
+  return `https://qr.sepay.vn/img?${qs.toString()}`;
 }
 
 export async function createPayOsPayment(input: {
@@ -322,56 +344,19 @@ export async function createPayOsPayment(input: {
   returnUrl?: string;
   cancelUrl?: string;
 }) {
-  if (!PAYOS_CLIENT_ID || !PAYOS_API_KEY || !PAYOS_CHECKSUM_KEY) {
-    throw new Error("Thiếu cấu hình PAYOS_CLIENT_ID / PAYOS_API_KEY / PAYOS_CHECKSUM_KEY");
+  if (!SEPAY_BANK_CODE || !SEPAY_ACCOUNT_NUMBER) {
+    throw new Error("Thiếu cấu hình SEPAY_BANK_CODE / SEPAY_ACCOUNT_NUMBER");
   }
 
   const orderCode = Number(String(Date.now()).slice(-8));
-  const description = `AI_KinhBAC ${orderCode}`;
-  const returnUrl = input.returnUrl || APP_URL;
-  const cancelUrl = input.cancelUrl || APP_URL;
-
-  const rawSignature = `amount=${input.amount}&cancelUrl=${cancelUrl}&description=${description}&orderCode=${orderCode}&returnUrl=${returnUrl}`;
-  const signature = hmacSha256(rawSignature, PAYOS_CHECKSUM_KEY);
-
-  const res = await fetch(`${PAYOS_BASE_URL}/v2/payment-requests`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-client-id": PAYOS_CLIENT_ID,
-      "x-api-key": PAYOS_API_KEY,
-    },
-    body: JSON.stringify({
-      orderCode,
-      amount: input.amount,
-      description,
-      items: [
-        {
-          name: input.productName,
-          quantity: input.quantity,
-          price: input.sellingUnitPrice,
-        },
-      ],
-      returnUrl,
-      cancelUrl,
-      signature,
-    }),
-    cache: "no-store",
+  // Alphanumeric-only transfer code so no Vietnamese bank strips underscores or spaces
+  const description = `AIKB${orderCode}`;
+  const sepayQrUrl = buildSepayQrUrl({
+    accountNumber: SEPAY_ACCOUNT_NUMBER,
+    bankCode: SEPAY_BANK_CODE,
+    amount: input.amount,
+    description,
   });
-
-  const json = await res.json().catch(() => null);
-  if (!res.ok || !json || json.code !== "00" || !json.data) {
-    throw new Error(json?.desc || json?.message || `payOS error HTTP ${res.status}`);
-  }
-
-  const qrCodeString: string = json.data.qrCode || "";
-  const qrDataUrl = qrCodeString
-    ? await QRCode.toDataURL(qrCodeString, {
-        width: 300,
-        margin: 2,
-        color: { dark: "#060908", light: "#ffffff" },
-      })
-    : "";
 
   const ctx: PendingOrderContext = {
     orderCode,
@@ -454,14 +439,14 @@ export async function createPayOsPayment(input: {
       ON CONFLICT (payos_order_code) DO NOTHING`,
       [
         orderCode,
-        json.data.paymentLinkId || null,
+        `sepay_${orderCode}`,
         description,
         input.amount,
-        json.data.accountNumber || null,
-        json.data.accountName || null,
-        json.data.bin || null,
-        qrCodeString,
-        json.data.checkoutUrl || null,
+        SEPAY_ACCOUNT_NUMBER,
+        SEPAY_ACCOUNT_NAME || null,
+        SEPAY_BANK_CODE,
+        sepayQrUrl,
+        null,
       ]
     );
   } catch (err) {
@@ -473,14 +458,14 @@ export async function createPayOsPayment(input: {
     orderCode,
     description,
     amount: input.amount,
-    paymentLinkId: json.data.paymentLinkId,
-    checkoutUrl: json.data.checkoutUrl,
-    qrCode: qrCodeString,
-    qrDataUrl,
-    accountNumber: json.data.accountNumber,
-    accountName: json.data.accountName,
-    bin: json.data.bin,
-    status: json.data.status || "PENDING",
+    paymentLinkId: `sepay_${orderCode}`,
+    checkoutUrl: "",
+    qrCode: sepayQrUrl,
+    qrDataUrl: sepayQrUrl,
+    accountNumber: SEPAY_ACCOUNT_NUMBER,
+    accountName: SEPAY_ACCOUNT_NAME,
+    bin: SEPAY_BANK_CODE,
+    status: "PENDING",
     orderToken: signOrderToken(ctx),
   };
 }
@@ -927,11 +912,287 @@ export async function fulfillAltivoxOrderOnce(
   return stored.fulfillmentPromise;
 }
 
+function safeTimingEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Verifies SePay webhook authentication header.
+ * Supports:
+ * - Authorization: Apikey <key>
+ * - Authorization: Bearer <key>
+ * - X-Secret-Key: <key>
+ * - X-Api-Key: <key>
+ */
+export function verifySepayWebhookAuth(headers: Headers): boolean {
+  if (!SEPAY_SECRET_KEY) return true;
+
+  const candidates: string[] = [];
+  const auth = (headers.get("authorization") || "").trim();
+  if (auth) {
+    const m = auth.match(/^(?:Apikey|Bearer)\s+(.+)$/i);
+    if (m && m[1]) candidates.push(m[1].trim());
+    else candidates.push(auth);
+  }
+  const xSecret = (headers.get("x-secret-key") || "").trim();
+  if (xSecret) candidates.push(xSecret);
+  const xApiKey = (headers.get("x-api-key") || "").trim();
+  if (xApiKey) candidates.push(xApiKey);
+
+  return candidates.some((c) => safeTimingEqual(c, SEPAY_SECRET_KEY));
+}
+
+export interface SepayWebhookPayload {
+  // Format A: Bank Transfer Webhook (my.sepay.vn)
+  id?: number | string;
+  gateway?: string;
+  transactionDate?: string;
+  accountNumber?: string;
+  subAccount?: string | null;
+  code?: string | null;
+  content?: string | null;
+  transferType?: string;
+  transferAmount?: number | string;
+  accumulated?: number | string;
+  referenceCode?: string | null;
+  description?: string | null;
+  // Format B: Payment Gateway IPN (pgapi.sepay.vn)
+  timestamp?: number;
+  notification_type?: string;
+  order?: {
+    id?: string;
+    order_id?: string;
+    order_status?: string;
+    order_currency?: string;
+    order_amount?: string | number;
+    order_invoice_number?: string;
+    order_description?: string;
+  };
+  transaction?: {
+    id?: string;
+    payment_method?: string;
+    transaction_id?: string;
+    transaction_type?: string;
+    transaction_date?: string;
+    transaction_status?: string;
+    transaction_amount?: string | number;
+  };
+  [key: string]: unknown;
+}
+
+export function extractSepayOrderCode(payload: {
+  code?: string | null;
+  content?: string | null;
+  description?: string | null;
+  order_invoice_number?: string | null;
+  order_description?: string | null;
+}): number | null {
+  const texts = [
+    payload.order_invoice_number,
+    payload.code,
+    payload.content,
+    payload.order_description,
+    payload.description,
+  ]
+    .filter(Boolean)
+    .map((s) => String(s));
+
+  for (const text of texts) {
+    // Primary SePay transfer code: AIKB34628146 (tolerant of spaces/dashes)
+    const m1 = text.match(/AIKB\s*[-_]?\s*(\d{6,12})/i);
+    if (m1 && m1[1]) return Number(m1[1]);
+    // Legacy format compatibility: AI_KinhBAC 34628146
+    const m2 = text.match(/AI[_\s]?KinhBAC\s*[-_]?\s*(\d{6,12})/i);
+    if (m2 && m2[1]) return Number(m2[1]);
+  }
+  return null;
+}
+
+export async function handleSepayWebhookPayment(payload: SepayWebhookPayload): Promise<{
+  handled: boolean;
+  reason?: string;
+  orderCode?: number;
+  fulfillment?: FulfillmentResult;
+}> {
+  let orderCode: number | null = null;
+  let transferAmount = 0;
+  let txRefId: string | null = null;
+
+  // Format B: SePay Payment Gateway IPN (ORDER_PAID)
+  if (payload.notification_type) {
+    const notifType = String(payload.notification_type).toUpperCase();
+    if (notifType !== "ORDER_PAID") {
+      return { handled: false, reason: `ignored_ipn_${notifType}` };
+    }
+    const orderStatus = String(payload.order?.order_status || "").toUpperCase();
+    if (orderStatus && orderStatus !== "CAPTURED" && orderStatus !== "PAID") {
+      return { handled: false, reason: `ignored_status_${orderStatus}` };
+    }
+    orderCode = extractSepayOrderCode({
+      order_invoice_number: payload.order?.order_invoice_number,
+      order_description: payload.order?.order_description,
+    });
+    transferAmount = Number(
+      payload.transaction?.transaction_amount ?? payload.order?.order_amount ?? 0
+    );
+    txRefId =
+      payload.transaction?.transaction_id ||
+      payload.transaction?.id ||
+      payload.order?.order_id ||
+      null;
+  } else {
+    // Format A: SePay Bank Transfer Webhook (my.sepay.vn)
+    const transferType = String(payload.transferType || "").toLowerCase();
+    if (transferType && transferType !== "in") {
+      return { handled: false, reason: "ignored_outgoing" };
+    }
+
+    if (SEPAY_ACCOUNT_NUMBER && payload.accountNumber) {
+      const expectedDigits = SEPAY_ACCOUNT_NUMBER.replace(/\D/g, "");
+      const actualDigits = String(payload.accountNumber).replace(/\D/g, "");
+      if (expectedDigits && actualDigits && expectedDigits !== actualDigits) {
+        return { handled: false, reason: "account_mismatch" };
+      }
+    }
+
+    orderCode = extractSepayOrderCode(payload);
+    transferAmount = Number(payload.transferAmount ?? 0);
+    txRefId = payload.id ? `sepay_tx_${payload.id}` : payload.referenceCode || null;
+  }
+
+  if (!orderCode) {
+    return { handled: false, reason: "no_order_code" };
+  }
+
+  if (!Number.isFinite(transferAmount) || transferAmount <= 0) {
+    return { handled: false, reason: "invalid_amount", orderCode };
+  }
+
+  // Verify order exists and amount is sufficient
+  const ordRes = await dbQuery<{
+    id: number;
+    total_amount: string;
+    payment_status: string;
+    fulfillment_status: string;
+  }>(
+    `SELECT id, total_amount, payment_status, fulfillment_status
+     FROM orders
+     WHERE payos_order_code = $1
+     LIMIT 1`,
+    [orderCode]
+  );
+
+  const order = ordRes?.rows[0];
+  if (!order) {
+    return { handled: false, reason: "order_not_found", orderCode };
+  }
+
+  const expectedAmount = Number(order.total_amount || 0);
+  if (transferAmount < expectedAmount) {
+    return { handled: false, reason: "underpaid", orderCode };
+  }
+
+  // Record SePay transaction details
+  try {
+    await dbQuery(
+      `UPDATE payment_transactions
+       SET status = 'PAID',
+           amount_paid = $2,
+           payment_link_id = COALESCE($3, payment_link_id),
+           webhook_payload = $4::jsonb,
+           updated_at = NOW()
+       WHERE payos_order_code = $1`,
+      [
+        orderCode,
+        Math.round(transferAmount),
+        txRefId,
+        JSON.stringify(payload),
+      ]
+    );
+  } catch (err) {
+    console.warn("Update SePay payment_transactions warning:", err instanceof Error ? err.message : err);
+  }
+
+  const fulfillment = await fulfillAltivoxOrderOnce(
+    orderCode,
+    null,
+    payload as Record<string, unknown>
+  );
+  return { handled: true, orderCode, fulfillment };
+}
+
+/**
+ * Optional polling fallback via SePay User API (/userapi/transactions/list).
+ * Non-fatal: if SEPAY_API_TOKEN is not a userapi Bearer token, returns null silently
+ * so webhook-driven flow continues smoothly.
+ */
+async function findMatchingSepayTransaction(
+  orderCode: number,
+  expectedAmount: number
+): Promise<SepayWebhookPayload | null> {
+  if (!SEPAY_API_TOKEN || !SEPAY_ACCOUNT_NUMBER) return null;
+  try {
+    const qs = new URLSearchParams({
+      account_number: SEPAY_ACCOUNT_NUMBER,
+      limit: "20",
+    });
+    const res = await fetch(`${SEPAY_API_BASE}/transactions/list?${qs.toString()}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${SEPAY_API_TOKEN}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as {
+      status?: number;
+      transactions?: Array<{
+        id?: string | number;
+        bank_brand_name?: string;
+        account_number?: string;
+        transaction_date?: string;
+        amount_in?: string | number;
+        amount_out?: string | number;
+        transaction_content?: string;
+        reference_number?: string;
+      }>;
+    } | null;
+
+    const txs = Array.isArray(json?.transactions) ? json.transactions : [];
+    for (const tx of txs) {
+      const amountIn = Number(tx.amount_in ?? 0);
+      if (!Number.isFinite(amountIn) || amountIn < expectedAmount) continue;
+      const extracted = extractSepayOrderCode({ content: tx.transaction_content });
+      if (extracted === orderCode) {
+        return {
+          id: tx.id,
+          gateway: tx.bank_brand_name || SEPAY_BANK_CODE,
+          transactionDate: tx.transaction_date,
+          accountNumber: tx.account_number || SEPAY_ACCOUNT_NUMBER,
+          content: tx.transaction_content,
+          transferType: "in",
+          transferAmount: amountIn,
+          referenceCode: tx.reference_number,
+        };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function checkPayOsStatusAndFulfill(
   orderCode: number,
   orderToken?: string
 ) {
-  // Fast path: if webhook already fulfilled this order in RAM/Redis/PostgreSQL, return immediately!
+  // Fast path 1: if webhook already fulfilled this order in RAM/Redis/PostgreSQL, return immediately!
   const alreadyFulfilled = await getFulfilledResultAsync(orderCode);
   if (alreadyFulfilled && !alreadyFulfilled.inProgress) {
     return {
@@ -944,51 +1205,64 @@ export async function checkPayOsStatusAndFulfill(
     };
   }
 
-  const res = await fetch(`${PAYOS_BASE_URL}/v2/payment-requests/${orderCode}`, {
-    method: "GET",
-    headers: {
-      "x-client-id": PAYOS_CLIENT_ID,
-      "x-api-key": PAYOS_API_KEY,
-    },
-    cache: "no-store",
-    signal: AbortSignal.timeout(8000),
-  });
-
-  const json = await res.json().catch(() => null);
-  if (!res.ok || !json || json.code !== "00") {
-    throw new Error(json?.desc || `Không thể kiểm tra trạng thái payOS (HTTP ${res.status})`);
+  // Fast path 2: check PostgreSQL order status (webhook may have just marked PAID)
+  let expectedAmount = 0;
+  try {
+    const ordRes = await dbQuery<{
+      payment_status: string;
+      fulfillment_status: string;
+      total_amount: string;
+    }>(
+      `SELECT payment_status, fulfillment_status, total_amount
+       FROM orders
+       WHERE payos_order_code = $1
+       LIMIT 1`,
+      [orderCode]
+    );
+    const ord = ordRes?.rows[0];
+    if (ord) {
+      expectedAmount = Number(ord.total_amount || 0);
+      if (ord.payment_status === "PAID") {
+        const fallbackCtx = verifyOrderToken(orderToken);
+        const fulfillment = await fulfillAltivoxOrderOnce(orderCode, fallbackCtx);
+        return {
+          success: true,
+          orderCode,
+          status: "PAID",
+          amountPaid: expectedAmount,
+          amountRemaining: 0,
+          fulfillment,
+        };
+      }
+    }
+  } catch {
+    // non-fatal
   }
 
-  const status: string = json.data?.status || "PENDING";
-  let fulfillment: FulfillmentResult | null = null;
-
-  if (status === "PAID") {
-    const fallbackCtx = verifyOrderToken(orderToken);
-    fulfillment = await fulfillAltivoxOrderOnce(orderCode, fallbackCtx);
+  // Fallback 3: poll SePay User API (if Bearer token is configured)
+  if (expectedAmount > 0) {
+    const matchedTx = await findMatchingSepayTransaction(orderCode, expectedAmount);
+    if (matchedTx) {
+      const handled = await handleSepayWebhookPayment(matchedTx);
+      if (handled.handled) {
+        return {
+          success: true,
+          orderCode,
+          status: "PAID",
+          amountPaid: Number(matchedTx.transferAmount ?? expectedAmount),
+          amountRemaining: 0,
+          fulfillment: handled.fulfillment ?? null,
+        };
+      }
+    }
   }
 
   return {
     success: true,
     orderCode,
-    status,
-    amountPaid: json.data?.amountPaid ?? 0,
-    amountRemaining: json.data?.amountRemaining ?? 0,
-    fulfillment,
+    status: "PENDING",
+    amountPaid: 0,
+    amountRemaining: expectedAmount,
+    fulfillment: null,
   };
-}
-
-export function verifyPayOsWebhook(
-  data: Record<string, unknown>,
-  signature: string
-): boolean {
-  if (!data || !signature || !PAYOS_CHECKSUM_KEY) return false;
-  const sortedKeys = Object.keys(data).sort();
-  const raw = sortedKeys
-    .map((key) => {
-      const val = data[key];
-      const strVal = val === null || val === undefined ? "" : String(val);
-      return `${key}=${strVal}`;
-    })
-    .join("&");
-  return hmacSha256(raw, PAYOS_CHECKSUM_KEY).toLowerCase() === signature.toLowerCase();
 }

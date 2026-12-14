@@ -1,34 +1,43 @@
 import { NextRequest, NextResponse } from "next/server";
-import { fulfillAltivoxOrderOnce, verifyPayOsWebhook } from "@/lib/payos-server";
+import {
+  handleSepayWebhookPayment,
+  verifySepayWebhookAuth,
+  type SepayWebhookPayload,
+} from "@/lib/payos-server";
 
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
-    const payload = (await req.json()) as Record<string, unknown>;
-    const data = payload?.data as Record<string, unknown> | undefined;
-    const signature = String(payload?.signature || "");
-
-    if (!data || !verifyPayOsWebhook(data, signature)) {
+    if (!verifySepayWebhookAuth(req.headers)) {
       return NextResponse.json(
-        { success: false, message: "Chữ ký webhook payOS không hợp lệ" },
+        { success: false, message: "Xác thực webhook SePay không hợp lệ" },
         { status: 401 }
       );
     }
 
-    const orderCode = Number(data.orderCode || 0);
-    // payOS dashboard sends orderCode = 123 when clicking "Confirm Webhook URL"
-    if (orderCode === 123) {
-      return NextResponse.json({ success: true, verified: true, orderCode });
-    }
-    if (payload.code === "00" && orderCode > 0) {
-      const fulfillment = await fulfillAltivoxOrderOnce(orderCode, null, payload);
-      return NextResponse.json({ success: true, orderCode, fulfillment });
+    const payload = (await req.json().catch(() => null)) as SepayWebhookPayload | null;
+    if (!payload || typeof payload !== "object") {
+      return NextResponse.json(
+        { success: false, message: "Payload webhook SePay trống hoặc không hợp lệ" },
+        { status: 400 }
+      );
     }
 
-    return NextResponse.json({ success: true, orderCode });
+    const result = await handleSepayWebhookPayment(payload);
+    // Always return HTTP 200 for valid authenticated webhooks so SePay does not retry endlessly
+    return NextResponse.json(
+      {
+        success: true,
+        handled: result.handled,
+        reason: result.reason,
+        orderCode: result.orderCode,
+        fulfillment: result.fulfillment,
+      },
+      { status: 200 }
+    );
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Lỗi xử lý webhook";
+    const message = err instanceof Error ? err.message : "Lỗi xử lý webhook SePay";
     return NextResponse.json({ success: false, message }, { status: 500 });
   }
 }

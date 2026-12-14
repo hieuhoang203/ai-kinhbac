@@ -11,7 +11,6 @@ import {
   ClipboardList,
   Copy,
   Download,
-  ExternalLink,
   Gift,
   Link2,
   Loader2,
@@ -939,8 +938,11 @@ export function MiniAppStore({
 
   const handleDownloadQr = async (session: PayOsPaymentSession) => {
     const fileName = `AI_KinhBAC_QR_${session.orderCode}.png`;
+    const isSepayQrUrl = Boolean(session.qrCode && session.qrCode.startsWith("https://qr.sepay.vn/"));
     const qrApiUrl = session.qrCode
-      ? `${window.location.origin}/api/payments/qr?data=${encodeURIComponent(session.qrCode)}&orderCode=${encodeURIComponent(String(session.orderCode))}`
+      ? isSepayQrUrl
+        ? `${window.location.origin}/api/payments/qr?sepayUrl=${encodeURIComponent(session.qrCode)}&orderCode=${encodeURIComponent(String(session.orderCode))}`
+        : `${window.location.origin}/api/payments/qr?data=${encodeURIComponent(session.qrCode)}&orderCode=${encodeURIComponent(String(session.orderCode))}`
       : "";
 
     // 1. Native Telegram Mini App download (Bot API 8.0+ on iOS & Android)
@@ -2683,7 +2685,7 @@ export function MiniAppStore({
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={paymentSession.qrDataUrl}
-                        alt="VietQR thanh toán payOS"
+                        alt="VietQR thanh toán SePay"
                         width={220}
                         height={220}
                         style={{ display: "block", borderRadius: 8 }}
@@ -2749,6 +2751,13 @@ export function MiniAppStore({
                         {paymentSession.description} <Copy size={13} />
                       </button>
                     </div>
+
+                    {paymentSession.bin && (
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                        <span style={{ color: "var(--text-secondary)" }}>Ngân hàng</span>
+                        <strong>{paymentSession.bin}</strong>
+                      </div>
+                    )}
 
                     {paymentSession.accountNumber && (
                       <div
@@ -2947,28 +2956,15 @@ export function MiniAppStore({
                   Xem lịch sử đơn hàng
                 </button>
               ) : paymentSession ? (
-                <div className="sheet-action-row">
-                  {paymentSession.checkoutUrl && (
-                    <a
-                      href={paymentSession.checkoutUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-secondary"
-                      style={{ textDecoration: "none" }}
-                    >
-                      <ExternalLink size={15} /> payOS
-                    </a>
-                  )}
-                  <button
-                    className="btn-primary"
-                    disabled={isCheckingPayment}
-                    onClick={() =>
-                      checkPaymentNow(paymentSession, selectedProduct, orderQty)
-                    }
-                  >
-                    {isCheckingPayment ? "Đang kiểm tra..." : "Tôi đã chuyển khoản"}
-                  </button>
-                </div>
+                <button
+                  className="btn-primary"
+                  disabled={isCheckingPayment}
+                  onClick={() =>
+                    checkPaymentNow(paymentSession, selectedProduct, orderQty)
+                  }
+                >
+                  {isCheckingPayment ? "Đang kiểm tra..." : "Tôi đã chuyển khoản"}
+                </button>
               ) : (
                 <button
                   className="btn-primary"
@@ -2977,7 +2973,7 @@ export function MiniAppStore({
                 >
                   <QrCode size={18} />
                   {isOrdering
-                    ? "Đang tạo mã QR payOS..."
+                    ? "Đang tạo mã VietQR..."
                     : `Thanh toán VietQR • ${formatVnd(selectedProduct.price * orderQty)}`}
                 </button>
               )}
