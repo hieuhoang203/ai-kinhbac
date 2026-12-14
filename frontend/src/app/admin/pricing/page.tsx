@@ -34,9 +34,11 @@ import {
 import { formatVnd } from "@/lib/format";
 import { Pagination } from "@/components/ui/Pagination";
 import { ClampedText } from "@/components/ui/ClampedText";
+import { AccountCredentialsBox } from "@/components/ui/AccountCredentialsBox";
 
-const ORDERS_PAGE_SIZE = 10;
-const NOTIFS_PAGE_SIZE = 10;
+const ADMIN_PAGE_SIZE = 10;
+const ORDERS_PAGE_SIZE = ADMIN_PAGE_SIZE;
+const NOTIFS_PAGE_SIZE = ADMIN_PAGE_SIZE;
 
 const ORDER_STATUS_FILTERS = [
   { key: "ALL", label: "Tất cả trạng thái" },
@@ -162,7 +164,7 @@ interface AdminPricingProduct {
   id: string;
   name: string;
   category: string;
-  sourceCode?: "ALTIVOX" | "CAT_AI" | "MATRIX_DIGITAL" | string;
+  sourceCode?: "ALTIVOX" | "CAT_AI" | "YUMIKO_SHOP" | "MATRIX_DIGITAL" | string;
   available: number | null;
   costPrice: number;
   formulaPrice: number;
@@ -216,6 +218,7 @@ interface AdminOrderRow {
   effective_warranty_status: "ACTIVE" | "CLAIMED" | "EXPIRED";
   warranty_note: string | null;
   sheet_month: string;
+  customer_email: string | null;
   payment_status: string;
   fulfillment_status: string;
   delivered_text: string | null;
@@ -289,6 +292,16 @@ export default function AdminPricingPage() {
   const [transactions, setTransactions] = useState<AdminTransactionRow[]>([]);
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>("ALL");
   const [orderPage, setOrderPage] = useState(1);
+  const [pricingPage, setPricingPage] = useState(1);
+  const [catPage, setCatPage] = useState(1);
+  const [txPage, setTxPage] = useState(1);
+  const [sourceLogPage, setSourceLogPage] = useState(1);
+  const [wdPage, setWdPage] = useState(1);
+  const [custQrPage, setCustQrPage] = useState(1);
+  const [editingCredOrderId, setEditingCredOrderId] = useState<number | null>(null);
+  const [editDeliveredText, setEditDeliveredText] = useState("");
+  const [editCustomerEmail, setEditCustomerEmail] = useState("");
+  const [isSavingCred, setIsSavingCred] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   // Notifications admin state
@@ -314,7 +327,7 @@ export default function AdminPricingPage() {
   // Product Categories state
   const [categories, setCategories] = useState<AdminCategoryRow[]>([]);
   const [sourceLogs, setSourceLogs] = useState<AdminSourceLogRow[]>([]);
-  const [sourceLogFilter, setSourceLogFilter] = useState<"ALL" | "CAT_AI" | "MATRIX_DIGITAL" | "ALTIVOX">("ALL");
+  const [sourceLogFilter, setSourceLogFilter] = useState<"ALL" | "CAT_AI" | "YUMIKO_SHOP" | "MATRIX_DIGITAL" | "ALTIVOX">("ALL");
   const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
   const [categoryDrafts, setCategoryDrafts] = useState<
     Record<number, { name: string; description: string; imageUrl: string; sortOrder: number }>
@@ -956,6 +969,36 @@ export default function AdminPricingPage() {
     }
   };
 
+  const handleSaveOrderCredentials = async (orderId: number) => {
+    setIsSavingCred(true);
+    try {
+      const res = await fetch("/api/admin/orders", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          id: orderId,
+          deliveredText: editDeliveredText,
+          customerEmail: editCustomerEmail,
+        }),
+      });
+      const json = (await res.json()) as { success?: boolean; message?: string };
+      if (!res.ok || !json.success) {
+        showToast(json.message || "Lưu thông tin tài khoản thất bại");
+        return;
+      }
+      showToast("Đã lưu thông tin tài khoản cho đơn hàng!");
+      setEditingCredOrderId(null);
+      await loadAllAdminData();
+    } catch {
+      showToast("Lỗi kết nối khi lưu thông tin tài khoản");
+    } finally {
+      setIsSavingCred(false);
+    }
+  };
+
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return orders.filter((o) => {
@@ -971,6 +1014,8 @@ export default function AdminPricingPage() {
         (o.source_order_code ?? "").toLowerCase().includes(q) ||
         o.product_name.toLowerCase().includes(q) ||
         (o.customer_name ?? "").toLowerCase().includes(q) ||
+        (o.customer_email ?? "").toLowerCase().includes(q) ||
+        (o.delivered_text ?? "").toLowerCase().includes(q) ||
         (o.telegram_username ?? "").toLowerCase().includes(q) ||
         String(o.telegram_user_id ?? "").includes(q);
       return matchSheet && matchStatus && matchQ;
@@ -988,10 +1033,138 @@ export default function AdminPricingPage() {
     );
   }, [transactions, searchQuery]);
 
+  const filteredCategories = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return categories;
+    return categories.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.slug.toLowerCase().includes(q) ||
+        (c.description || "").toLowerCase().includes(q)
+    );
+  }, [categories, searchQuery]);
+
+  const filteredSourceLogs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sourceLogs;
+    return sourceLogs.filter(
+      (l) =>
+        l.source_code.toLowerCase().includes(q) ||
+        l.url.toLowerCase().includes(q) ||
+        (l.order_code ?? "").toLowerCase().includes(q) ||
+        (l.error ?? "").toLowerCase().includes(q)
+    );
+  }, [sourceLogs, searchQuery]);
+
+  const filteredWithdrawals = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return withdrawals;
+    return withdrawals.filter(
+      (w) =>
+        w.request_code.toLowerCase().includes(q) ||
+        (w.customer_name ?? "").toLowerCase().includes(q) ||
+        (w.telegram_username ?? "").toLowerCase().includes(q) ||
+        String(w.telegram_user_id).includes(q)
+    );
+  }, [withdrawals, searchQuery]);
+
+  const filteredCustomersWithQr = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return customersWithQr;
+    return customersWithQr.filter(
+      (c) =>
+        (c.full_name ?? "").toLowerCase().includes(q) ||
+        (c.telegram_username ?? "").toLowerCase().includes(q) ||
+        String(c.telegram_user_id).includes(q) ||
+        (c.bank_note ?? "").toLowerCase().includes(q)
+    );
+  }, [customersWithQr, searchQuery]);
+
   // Reset về trang 1 khi đổi bộ lọc / tìm kiếm
   useEffect(() => {
     setOrderPage(1);
   }, [selectedSheet, orderStatusFilter, searchQuery]);
+
+  useEffect(() => {
+    setPricingPage(1);
+    setCatPage(1);
+    setTxPage(1);
+    setSourceLogPage(1);
+    setWdPage(1);
+    setCustQrPage(1);
+  }, [searchQuery]);
+
+  const pricingTotalPages = Math.max(1, Math.ceil(filteredProducts.length / ADMIN_PAGE_SIZE));
+  const safePricingPage = Math.min(pricingPage, pricingTotalPages);
+  const pagedProducts = useMemo(
+    () =>
+      filteredProducts.slice(
+        (safePricingPage - 1) * ADMIN_PAGE_SIZE,
+        safePricingPage * ADMIN_PAGE_SIZE
+      ),
+    [filteredProducts, safePricingPage]
+  );
+
+  const catTotalPages = Math.max(1, Math.ceil(filteredCategories.length / ADMIN_PAGE_SIZE));
+  const safeCatPage = Math.min(catPage, catTotalPages);
+  const pagedCategories = useMemo(
+    () =>
+      filteredCategories.slice(
+        (safeCatPage - 1) * ADMIN_PAGE_SIZE,
+        safeCatPage * ADMIN_PAGE_SIZE
+      ),
+    [filteredCategories, safeCatPage]
+  );
+
+  const txTotalPages = Math.max(1, Math.ceil(filteredTransactions.length / ADMIN_PAGE_SIZE));
+  const safeTxPage = Math.min(txPage, txTotalPages);
+  const pagedTransactions = useMemo(
+    () =>
+      filteredTransactions.slice(
+        (safeTxPage - 1) * ADMIN_PAGE_SIZE,
+        safeTxPage * ADMIN_PAGE_SIZE
+      ),
+    [filteredTransactions, safeTxPage]
+  );
+
+  const sourceLogTotalPages = Math.max(
+    1,
+    Math.ceil(filteredSourceLogs.length / ADMIN_PAGE_SIZE)
+  );
+  const safeSourceLogPage = Math.min(sourceLogPage, sourceLogTotalPages);
+  const pagedSourceLogs = useMemo(
+    () =>
+      filteredSourceLogs.slice(
+        (safeSourceLogPage - 1) * ADMIN_PAGE_SIZE,
+        safeSourceLogPage * ADMIN_PAGE_SIZE
+      ),
+    [filteredSourceLogs, safeSourceLogPage]
+  );
+
+  const wdTotalPages = Math.max(1, Math.ceil(filteredWithdrawals.length / ADMIN_PAGE_SIZE));
+  const safeWdPage = Math.min(wdPage, wdTotalPages);
+  const pagedWithdrawals = useMemo(
+    () =>
+      filteredWithdrawals.slice(
+        (safeWdPage - 1) * ADMIN_PAGE_SIZE,
+        safeWdPage * ADMIN_PAGE_SIZE
+      ),
+    [filteredWithdrawals, safeWdPage]
+  );
+
+  const custQrTotalPages = Math.max(
+    1,
+    Math.ceil(filteredCustomersWithQr.length / ADMIN_PAGE_SIZE)
+  );
+  const safeCustQrPage = Math.min(custQrPage, custQrTotalPages);
+  const pagedCustomersWithQr = useMemo(
+    () =>
+      filteredCustomersWithQr.slice(
+        (safeCustQrPage - 1) * ADMIN_PAGE_SIZE,
+        safeCustQrPage * ADMIN_PAGE_SIZE
+      ),
+    [filteredCustomersWithQr, safeCustQrPage]
+  );
 
   const orderTotalPages = Math.max(1, Math.ceil(filteredOrders.length / ORDERS_PAGE_SIZE));
   const safeOrderPage = Math.min(orderPage, orderTotalPages);
@@ -1499,7 +1672,7 @@ export default function AdminPricingPage() {
                   </p>
                 </div>
               ) : (
-                filteredProducts.map((p) => {
+                pagedProducts.map((p) => {
                   const formula = computeFormula(p.costPrice);
                   const rawOverride = (overrideInputs[p.id] ?? "").trim();
                   const parsedOverride = rawOverride !== "" ? Math.round(Number(rawOverride)) : 0;
@@ -1536,21 +1709,27 @@ export default function AdminPricingPage() {
                                 background:
                                   p.sourceCode === "CAT_AI"
                                     ? "rgba(245, 158, 11, 0.16)"
-                                    : p.sourceCode === "MATRIX_DIGITAL"
-                                      ? "rgba(59, 130, 246, 0.16)"
-                                      : "rgba(34, 197, 94, 0.14)",
+                                    : p.sourceCode === "YUMIKO_SHOP"
+                                      ? "rgba(168, 85, 247, 0.16)"
+                                      : p.sourceCode === "MATRIX_DIGITAL"
+                                        ? "rgba(59, 130, 246, 0.16)"
+                                        : "rgba(34, 197, 94, 0.14)",
                                 color:
                                   p.sourceCode === "CAT_AI"
                                     ? "#fbbf24"
-                                    : p.sourceCode === "MATRIX_DIGITAL"
-                                      ? "#60a5fa"
-                                      : "#4ade80",
+                                    : p.sourceCode === "YUMIKO_SHOP"
+                                      ? "#c084fc"
+                                      : p.sourceCode === "MATRIX_DIGITAL"
+                                        ? "#60a5fa"
+                                        : "#4ade80",
                                 border:
                                   p.sourceCode === "CAT_AI"
                                     ? "1px solid rgba(245, 158, 11, 0.35)"
-                                    : p.sourceCode === "MATRIX_DIGITAL"
-                                      ? "1px solid rgba(59, 130, 246, 0.35)"
-                                      : "1px solid rgba(34, 197, 94, 0.35)",
+                                    : p.sourceCode === "YUMIKO_SHOP"
+                                      ? "1px solid rgba(168, 85, 247, 0.35)"
+                                      : p.sourceCode === "MATRIX_DIGITAL"
+                                        ? "1px solid rgba(59, 130, 246, 0.35)"
+                                        : "1px solid rgba(34, 197, 94, 0.35)",
                               }}
                             >
                               {p.sourceCode || "ALTIVOX"}
@@ -1773,6 +1952,19 @@ export default function AdminPricingPage() {
                   );
                 })
               )}
+
+              <Pagination
+                page={safePricingPage}
+                pageSize={ADMIN_PAGE_SIZE}
+                totalItems={filteredProducts.length}
+                unitLabel="sản phẩm"
+                onPageChange={(p) => {
+                  setPricingPage(p);
+                  if (typeof window !== "undefined") {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }
+                }}
+              />
             </section>
 
             {products.length > 0 && (
@@ -1850,20 +2042,10 @@ export default function AdminPricingPage() {
             </form>
 
             {/* Category Cards List */}
-            {categories.length === 0 ? (
+            {filteredCategories.length === 0 ? (
               <div className="empty-state">Chưa có loại sản phẩm nào.</div>
             ) : (
-              categories
-                .filter((c) => {
-                  const q = searchQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    c.name.toLowerCase().includes(q) ||
-                    c.slug.toLowerCase().includes(q) ||
-                    (c.description || "").toLowerCase().includes(q)
-                  );
-                })
-                .map((cat) => {
+              pagedCategories.map((cat) => {
                   const draft = categoryDrafts[cat.id] || {
                     name: cat.name,
                     description: cat.description || "",
@@ -2064,6 +2246,19 @@ export default function AdminPricingPage() {
                   );
                 })
             )}
+
+            <Pagination
+              page={safeCatPage}
+              pageSize={ADMIN_PAGE_SIZE}
+              totalItems={filteredCategories.length}
+              unitLabel="loại sản phẩm"
+              onPageChange={(p) => {
+                setCatPage(p);
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+            />
           </section>
         )}
 
@@ -2285,31 +2480,94 @@ export default function AdminPricingPage() {
                           +{formatVnd(Number(o.profit_amount))}
                         </strong>
                       </span>
-                      <button
-                        className="btn-secondary"
-                        style={{ height: 32, padding: "0 12px", fontSize: 12 }}
-                        onClick={() => handleToggleWarranty(o)}
-                      >
-                        {o.effective_warranty_status === "CLAIMED"
-                          ? "Đặt lại Đang BH"
-                          : "Đánh dấu Đã bảo hành"}
-                      </button>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        <button
+                          className="btn-secondary"
+                          style={{ height: 32, padding: "0 12px", fontSize: 12 }}
+                          onClick={() => {
+                            if (editingCredOrderId === o.id) {
+                              setEditingCredOrderId(null);
+                            } else {
+                              setEditingCredOrderId(o.id);
+                              setEditDeliveredText(o.delivered_text || "");
+                              setEditCustomerEmail(o.customer_email || "");
+                            }
+                          }}
+                        >
+                          {editingCredOrderId === o.id ? "Đóng sửa TK" : "Sửa thông tin TK"}
+                        </button>
+                        <button
+                          className="btn-secondary"
+                          style={{ height: 32, padding: "0 12px", fontSize: 12 }}
+                          onClick={() => handleToggleWarranty(o)}
+                        >
+                          {o.effective_warranty_status === "CLAIMED"
+                            ? "Đặt lại Đang BH"
+                            : "Đánh dấu Đã bảo hành"}
+                        </button>
+                      </div>
                     </div>
 
-                    {o.delivered_text && (
-                      <pre
+                    {/* Thông tin tài khoản bàn giao & nâng cấp (bắt buộc hiển thị cho Admin tra cứu) */}
+                    <AccountCredentialsBox
+                      deliveredText={o.delivered_text}
+                      customerEmail={o.customer_email}
+                      paymentStatus={o.payment_status}
+                      fulfillmentStatus={o.fulfillment_status}
+                      onCopy={(text, label) => copyText(text, label)}
+                    />
+
+                    {editingCredOrderId === o.id && (
+                      <div
                         style={{
-                          whiteSpace: "pre-wrap",
-                          fontSize: 12,
-                          color: "var(--green-bright)",
-                          background: "#08120c",
-                          padding: 10,
+                          background: "var(--bg-base)",
+                          border: "1px solid var(--border-strong)",
                           borderRadius: 10,
-                          border: "1px solid var(--border-subtle)",
+                          padding: 12,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
                         }}
                       >
-                        {o.delivered_text}
-                      </pre>
+                        <div className="field">
+                          <label>Thông tin tài khoản bàn giao (Username / Password / 2FA...)</label>
+                          <textarea
+                            rows={3}
+                            placeholder={"Username: user@example.com\nPassword: matkhau123"}
+                            value={editDeliveredText}
+                            onChange={(e) => setEditDeliveredText(e.target.value)}
+                          />
+                        </div>
+                        <div className="field">
+                          <label>Tài khoản / Email khách cung cấp để nâng cấp (nếu có)</label>
+                          <input
+                            type="text"
+                            placeholder="khachhang@gmail.com"
+                            value={editCustomerEmail}
+                            onChange={(e) => setEditCustomerEmail(e.target.value)}
+                          />
+                        </div>
+                        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ height: 34, padding: "0 12px", fontSize: 12 }}
+                            onClick={() => setEditingCredOrderId(null)}
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ width: "auto", height: 34, padding: "0 14px", fontSize: 12 }}
+                            disabled={isSavingCred}
+                            onClick={() => handleSaveOrderCredentials(o.id)}
+                          >
+                            <Save size={13} />
+                            {isSavingCred ? "Đang lưu..." : "Lưu thông tin TK"}
+                          </button>
+                        </div>
+                      </div>
                     )}
 
                     {o.error_message && (
@@ -2355,7 +2613,7 @@ export default function AdminPricingPage() {
                 </p>
               </div>
             ) : (
-              filteredTransactions.map((tx) => (
+              pagedTransactions.map((tx) => (
                 <div key={tx.id} className="panel-card" style={{ gap: 8 }}>
                   <div
                     style={{
@@ -2392,6 +2650,19 @@ export default function AdminPricingPage() {
                 </div>
               ))
             )}
+
+            <Pagination
+              page={safeTxPage}
+              pageSize={ADMIN_PAGE_SIZE}
+              totalItems={filteredTransactions.length}
+              unitLabel="giao dịch"
+              onPageChange={(p) => {
+                setTxPage(p);
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+            />
           </section>
         )}
 
@@ -2411,7 +2682,7 @@ export default function AdminPricingPage() {
                 <div>
                   <h2 style={{ fontSize: 16, fontWeight: 800 }}>Lịch sử gọi API Nguồn hàng</h2>
                   <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                    Toàn bộ request/response CAT_AI, MATRIX, ALTIVOX — dùng để tự chẩn đoán lỗi
+                    Toàn bộ request/response CAT_AI, YUMIKO_SHOP, ALTIVOX, MATRIX — dùng để tự chẩn đoán lỗi
                     (số dư, hết kho, HTTP...) mà không cần hỏi phía nguồn.
                   </p>
                 </div>
@@ -2428,15 +2699,19 @@ export default function AdminPricingPage() {
                 {(
                   [
                     { key: "ALL", label: "Tất cả" },
+                    { key: "YUMIKO_SHOP", label: "YUMIKO_SHOP" },
                     { key: "CAT_AI", label: "CAT_AI" },
-                    { key: "MATRIX_DIGITAL", label: "MATRIX" },
                     { key: "ALTIVOX", label: "ALTIVOX" },
+                    { key: "MATRIX_DIGITAL", label: "MATRIX" },
                   ] as const
                 ).map((f) => (
                   <button
                     key={f.key}
                     className={`cat-pill ${sourceLogFilter === f.key ? "active" : ""}`}
-                    onClick={() => setSourceLogFilter(f.key)}
+                    onClick={() => {
+                      setSourceLogFilter(f.key);
+                      setSourceLogPage(1);
+                    }}
                   >
                     {f.label}
                   </button>
@@ -2444,7 +2719,7 @@ export default function AdminPricingPage() {
               </div>
             </div>
 
-            {sourceLogs.length === 0 ? (
+            {filteredSourceLogs.length === 0 ? (
               <div className="panel-card" style={{ textAlign: "center", padding: 36 }}>
                 <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>
                   Chưa có log gọi API nguồn nào. Log sẽ xuất hiện ngay khi có đơn được thanh toán
@@ -2452,7 +2727,7 @@ export default function AdminPricingPage() {
                 </p>
               </div>
             ) : (
-              sourceLogs.map((log) => {
+              pagedSourceLogs.map((log) => {
                 const isOk =
                   log.error == null &&
                   log.response_status != null &&
@@ -2612,6 +2887,19 @@ export default function AdminPricingPage() {
                 );
               })
             )}
+
+            <Pagination
+              page={safeSourceLogPage}
+              pageSize={ADMIN_PAGE_SIZE}
+              totalItems={filteredSourceLogs.length}
+              unitLabel="log"
+              onPageChange={(p) => {
+                setSourceLogPage(p);
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+            />
           </section>
         )}
         {/* TAB 4: NOTIFICATIONS MANAGER */}
@@ -2901,14 +3189,14 @@ export default function AdminPricingPage() {
               </span>
             </div>
 
-            {withdrawals.length === 0 ? (
+            {filteredWithdrawals.length === 0 ? (
               <div className="panel-card" style={{ textAlign: "center", padding: 32 }}>
                 <p style={{ color: "var(--text-secondary)", fontSize: 13.5 }}>
                   Chưa có yêu cầu rút tiền nào từ khách hàng.
                 </p>
               </div>
             ) : (
-              withdrawals.map((w) => (
+              pagedWithdrawals.map((w) => (
                 <div
                   key={w.id}
                   className="panel-card"
@@ -3070,14 +3358,27 @@ export default function AdminPricingPage() {
               ))
             )}
 
+            <Pagination
+              page={safeWdPage}
+              pageSize={ADMIN_PAGE_SIZE}
+              totalItems={filteredWithdrawals.length}
+              unitLabel="yêu cầu"
+              onPageChange={(p) => {
+                setWdPage(p);
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+            />
+
             {/* Customers & Saved QR Directory */}
             <div className="section-head" style={{ marginTop: 8, marginBottom: 0 }}>
               <h2 className="section-title" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                <Users size={17} color="#4ade80" /> Danh sách Khách hàng &amp; Mã QR ({customersWithQr.length})
+                <Users size={17} color="#4ade80" /> Danh sách Khách hàng &amp; Mã QR ({filteredCustomersWithQr.length})
               </h2>
             </div>
 
-            {customersWithQr.length === 0 ? (
+            {filteredCustomersWithQr.length === 0 ? (
               <div className="panel-card" style={{ textAlign: "center", padding: 28 }}>
                 <p style={{ color: "var(--text-secondary)", fontSize: 13 }}>
                   Chưa có khách hàng nào được lưu.
@@ -3091,7 +3392,7 @@ export default function AdminPricingPage() {
                   gap: 12,
                 }}
               >
-                {customersWithQr.map((c) => (
+                {pagedCustomersWithQr.map((c) => (
                   <div key={String(c.telegram_user_id)} className="panel-card" style={{ gap: 10 }}>
                     <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
                       <div
@@ -3144,6 +3445,19 @@ export default function AdminPricingPage() {
                 ))}
               </div>
             )}
+
+            <Pagination
+              page={safeCustQrPage}
+              pageSize={ADMIN_PAGE_SIZE}
+              totalItems={filteredCustomersWithQr.length}
+              unitLabel="khách hàng"
+              onPageChange={(p) => {
+                setCustQrPage(p);
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+            />
           </section>
         )}
           </div>

@@ -36,6 +36,7 @@ export async function GET(req: NextRequest) {
         warranty_status: string | null;
         warranty_note: string | null;
         sheet_month: string | null;
+        customer_email: string | null;
         payment_status: string;
         fulfillment_status: string;
         delivered_text: string | null;
@@ -48,7 +49,7 @@ export async function GET(req: NextRequest) {
                 telegram_username, customer_name, product_id, product_name, quantity,
                 cost_unit_price, selling_unit_price, total_cost, total_amount, profit_amount,
                 warranty_policy, warranty_days, warranty_status, warranty_note, sheet_month,
-                payment_status, fulfillment_status, delivered_text, error_message,
+                customer_email, payment_status, fulfillment_status, delivered_text, error_message,
                 created_at, paid_at, fulfilled_at
          FROM orders
          ORDER BY created_at DESC
@@ -130,6 +131,8 @@ export async function PATCH(req: NextRequest) {
     warrantyStatus?: string;
     warrantyDays?: number;
     warrantyNote?: string;
+    deliveredText?: string;
+    customerEmail?: string;
   } | null;
 
   if (!body?.id) {
@@ -142,6 +145,8 @@ export async function PATCH(req: NextRequest) {
        SET warranty_status = COALESCE($2, warranty_status),
            warranty_days = COALESCE($3, warranty_days),
            warranty_note = COALESCE($4, warranty_note),
+           delivered_text = CASE WHEN $5::boolean THEN $6 ELSE delivered_text END,
+           customer_email = CASE WHEN $7::boolean THEN $8 ELSE customer_email END,
            updated_at = NOW()
        WHERE id = $1`,
       [
@@ -149,6 +154,10 @@ export async function PATCH(req: NextRequest) {
         body.warrantyStatus || null,
         body.warrantyDays && body.warrantyDays > 0 ? Math.round(body.warrantyDays) : null,
         body.warrantyNote !== undefined ? body.warrantyNote : null,
+        body.deliveredText !== undefined,
+        body.deliveredText !== undefined ? body.deliveredText.trim() || null : null,
+        body.customerEmail !== undefined,
+        body.customerEmail !== undefined ? body.customerEmail.trim() || null : null,
       ]
     );
     return NextResponse.json({ success: true });

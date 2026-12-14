@@ -70,10 +70,16 @@ const MATRIX_BASE_URL = (
 ).replace(/\/+$/, "");
 const MATRIX_API_KEY = (process.env.MATRIX_API_KEY || "").trim();
 
+const YUMIKO_BASE_URL = (
+  process.env.YUMIKO_BASE_URL || "https://canboso.com/api/v2/telegram-buyer"
+).replace(/\/+$/, "");
+const YUMIKO_API_KEY = (process.env.YUMIKO_API_KEY || "").trim();
+
 // Strict per-source product filters as specified by shop owner
 const ALTIVOX_ALLOWED_PATTERNS = [
-  /chat\s*gpt/i,
+  /chat\s*gpt|\bgpt\b|gpt[-\s]?\d|openai|open\s*ai|sora/i,
   /claude/i,
+  /gemini/i,
   /figma/i,
   /notion/i,
   /spotify/i,
@@ -84,7 +90,7 @@ const ALTIVOX_ALLOWED_PATTERNS = [
 
 const CATAI_ALLOWED_PATTERNS = [/cap\s*cut/i];
 
-const MATRIX_ALLOWED_PATTERNS = [/you\s*tube|\bytb\b/i, /canva/i];
+const YUMIKO_ALLOWED_PATTERNS = [/you\s*tube|\bytb\b/i, /canva/i];
 
 function matchesAny(text: string, patterns: RegExp[]): boolean {
   return patterns.some((rx) => rx.test(text));
@@ -127,6 +133,9 @@ export function parseSourceFromProductId(productId: string): {
   if (productId.startsWith("catai:")) {
     return { sourceCode: "CAT_AI", rawProductId: productId.slice("catai:".length) };
   }
+  if (productId.startsWith("yumiko:")) {
+    return { sourceCode: "YUMIKO_SHOP", rawProductId: productId.slice("yumiko:".length) };
+  }
   if (productId.startsWith("matrix:")) {
     return { sourceCode: "MATRIX_DIGITAL", rawProductId: productId.slice("matrix:".length) };
   }
@@ -152,7 +161,16 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
 
     const list = parsed.products
       .filter((p) => {
-        const hay = `${p.category || ""} ${p.categoryName || ""} ${p.name || ""}`;
+        const hay = [
+          p.category,
+          p.categoryName,
+          p.parentCategoryName,
+          Array.isArray(p.categoryPath) ? p.categoryPath.join(" ") : "",
+          p.name,
+          p.nameRaw,
+        ]
+          .filter(Boolean)
+          .join(" ");
         return matchesAny(hay, ALTIVOX_ALLOWED_PATTERNS);
       })
       .map((p) => ({
@@ -234,64 +252,84 @@ async function fetchCatAiProducts(): Promise<SourceProduct[]> {
 }
 
 /**
- * 3. MATRIX_DIGITAL (https://matrix-dasboard.shop) — ONLY YouTube & Canva
+ * 3. YUMIKO_SHOP (https://canboso.com/api/v2/telegram-buyer) — ONLY YouTube & Canva
  */
-async function fetchMatrixProducts(): Promise<SourceProduct[]> {
-  if (!MATRIX_API_KEY) return [];
+async function fetchYumikoProducts(): Promise<SourceProduct[]> {
+  if (!YUMIKO_API_KEY) return [];
   try {
-    const res = await fetchWithRetry(`${MATRIX_BASE_URL}/products`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${MATRIX_API_KEY}`,
-        Accept: "application/json",
-        "User-Agent": "AiShop-MiniApp/1.0",
-      },
-      cache: "no-store",
-    });
+    const res = await fetchWithRetry(
+      `${YUMIKO_BASE_URL}/products?key=${encodeURIComponent(YUMIKO_API_KEY)}`,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "AiShop-MiniApp/1.0",
+        },
+        cache: "no-store",
+      }
+    );
     const json = (await res.json().catch(() => null)) as {
+      success?: boolean;
+      walletCurrency?: string;
       products?: Array<{
-        id: string;
+        productId: string;
         name: string;
-        price: number;
-        stock?: number | null;
-        category?: string | null;
         description?: string | null;
-        usage_guide?: string | null;
-        product_type?: string | null;
-        warranty_days?: number | null;
-        warranty?: string | null;
+        productType?: "account" | "slot" | "upgrade_account" | string;
+        price?: { amount?: number; currency?: string };
+        availability?: { available?: number | null; sold?: number };
+        purchaseRequirements?: {
+          customerEmail?: boolean;
+          customerAccounts?: boolean;
+          slotMonths?: boolean;
+          quantityFixed?: number;
+          allowedMonths?: number[];
+        };
       }>;
     } | null;
 
-    if (!res.ok || !Array.isArray(json?.products)) {
-      return loadSourceLastGood("MATRIX_DIGITAL");
+    if (!res.ok || !json?.success || !Array.isArray(json.products)) {
+      return loadSourceLastGood("YUMIKO_SHOP");
     }
 
     const list = json.products
-      .filter((item) => {
-        const hay = `${item.category || ""} ${item.name || ""}`;
-        return matchesAny(hay, MATRIX_ALLOWED_PATTERNS);
-      })
+      .filter((item) => matchesAny(item.name || "", YUMIKO_ALLOWED_PATTERNS))
       .map((item, idx) => {
-        const isCanva = /canva/i.test(`${item.category || ""} ${item.name || ""}`);
+        const isCanva = /canva/i.test(item.name || "");
         const catName = isCanva ? "Canva" : "YouTube";
         const catId = isCanva ? "cat_canva" : "cat_youtube";
-        const descParts = [stripHtml(item.description), stripHtml(item.usage_guide)].filter(Boolean);
-        // stock === -1 in Matrix API means Google Sheet in-stock
-        const normalizedStock =
-          item.stock === -1 ? 99 : item.stock != null ? Number(item.stock) : null;
+        const req = item.purchaseRequirements || {};
+        const pType = item.productType || "account";
+        const requiresInput = Boolean(
+          req.customerEmail ||
+            req.customerAccounts ||
+            pType === "slot" ||
+            pType === "upgrade_account"
+        );
+        const isUpgrade = pType === "upgrade_account" || Boolean(req.customerAccounts);
+        const cleanDesc = stripHtml(item.description);
 
         return {
-          id: `matrix:${item.id}`,
-          sourceCode: "MATRIX_DIGITAL" as const,
-          rawProductId: item.id,
+          id: `yumiko:${item.productId}`,
+          sourceCode: "YUMIKO_SHOP" as const,
+          rawProductId: item.productId,
+          productType: pType,
+          quantityFixed:
+            typeof req.quantityFixed === "number" && req.quantityFixed > 0
+              ? req.quantityFixed
+              : pType === "slot"
+                ? 1
+                : null,
           name: item.name,
           nameRaw: item.name,
           description:
-            descParts.join("\n\n") ||
-            `${item.name}${item.warranty ? ` — ${item.warranty}` : ""}`,
-          price: Math.round(Number(item.price || 0)),
-          available: normalizedStock,
+            cleanDesc ||
+            `${item.name} — Giao tự động ngay sau khi thanh toán thành công.`,
+          price: Math.round(Number(item.price?.amount ?? 0)),
+          available:
+            item.availability?.available != null
+              ? Number(item.availability.available)
+              : null,
           categoryId: catId,
           category: catName,
           categoryName: catName,
@@ -299,39 +337,70 @@ async function fetchMatrixProducts(): Promise<SourceProduct[]> {
           parentCategoryName: null,
           categoryPath: [catName],
           position: 200 + idx,
-          deliveryMode: "auto_stock",
-          warrantyPolicy: inferWarrantyPolicyFromName(item.name, item.warranty_days),
-          warrantyDays: item.warranty_days ?? null,
-          isUpgradeAccount: false,
-          requiresCustomerEmail: false,
+          deliveryMode: requiresInput ? "add_mail" : "auto_stock",
+          warrantyPolicy: inferWarrantyPolicyFromName(item.name),
+          isUpgradeAccount: isUpgrade,
+          requiresCustomerEmail: requiresInput,
         } satisfies SourceProduct;
       });
-    if (list.length > 0) await saveSourceLastGood("MATRIX_DIGITAL", list);
+    if (list.length > 0) await saveSourceLastGood("YUMIKO_SHOP", list);
     return list;
   } catch (err) {
-    console.warn("fetchMatrixProducts error:", err instanceof Error ? err.message : err);
-    return loadSourceLastGood("MATRIX_DIGITAL");
+    console.warn("fetchYumikoProducts error:", err instanceof Error ? err.message : err);
+    return loadSourceLastGood("YUMIKO_SHOP");
   }
 }
 
 /**
- * Fetches & merges live products from ALL 3 sources in parallel with strict per-source filtering.
+ * Formats Yumiko Shop delivery.accounts array into readable credential text.
+ */
+function formatYumikoDelivery(
+  accounts: Array<{
+    user?: string;
+    password?: string;
+    verifyEmail?: string | null;
+    expiryText?: string | null;
+    otherInfo?: string | null;
+  }>
+): string {
+  return accounts
+    .map((acc, i) => {
+      const lines: string[] = [];
+      if (accounts.length > 1) {
+        lines.push(`--- Tài khoản #${i + 1} ---`);
+      }
+      if (acc.user) lines.push(`Username: ${acc.user}`);
+      if (acc.password) lines.push(`Password: ${acc.password}`);
+      if (acc.verifyEmail) lines.push(`Email xác minh: ${acc.verifyEmail}`);
+      if (acc.expiryText) lines.push(`Hạn sử dụng: ${acc.expiryText}`);
+      if (acc.otherInfo) lines.push(`Thông tin khác: ${acc.otherInfo}`);
+      return lines.join("\n");
+    })
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * Fetches & merges live products from ALL 3 active sources in parallel with strict per-source filtering:
+ * - ALTIVOX: ChatGPT/GPT/OpenAI, Claude, Figma, Notion, Spotify, ElevenLabs, Grok, Muse AI
+ * - CAT_AI: CapCut
+ * - YUMIKO_SHOP: YouTube & Canva (replaces slow MATRIX_DIGITAL)
  */
 export async function fetchAllSourcesCatalog(): Promise<{
   success: boolean;
   categories: SourceCategory[];
   products: SourceProduct[];
 }> {
-  const [altivoxRes, catAiRes, matrixRes] = await Promise.allSettled([
+  const [altivoxRes, catAiRes, yumikoRes] = await Promise.allSettled([
     fetchAltivoxProducts(),
     fetchCatAiProducts(),
-    fetchMatrixProducts(),
+    fetchYumikoProducts(),
   ]);
 
   const products: SourceProduct[] = [
     ...(altivoxRes.status === "fulfilled" ? altivoxRes.value : []),
     ...(catAiRes.status === "fulfilled" ? catAiRes.value : []),
-    ...(matrixRes.status === "fulfilled" ? matrixRes.value : []),
+    ...(yumikoRes.status === "fulfilled" ? yumikoRes.value : []),
   ].filter((p) => p.available == null || Number(p.available) > 0);
 
   // Build clean category list directly from active merged products
@@ -648,7 +717,167 @@ export async function placeOrderAtExactSource(input: {
     return { success: false, sourceCode, message: lastFailure?.message };
   }
 
-  // === ROUTE 2: MATRIX_DIGITAL (Async HTTP 202 + Poll /orders) ===
+  // === ROUTE 2: YUMIKO_SHOP (https://canboso.com/api/v2/telegram-buyer/purchase) ===
+  if (sourceCode === "YUMIKO_SHOP") {
+    if (!YUMIKO_API_KEY) {
+      return { success: false, sourceCode, message: "Thiếu cấu hình YUMIKO_API_KEY" };
+    }
+    const rawIdem = input.clientOrderCode.replace(/[^A-Za-z0-9_-]/g, "_");
+    const idempotencyKey = (rawIdem.length >= 8 ? rawIdem : `akb_order_${rawIdem}`).slice(0, 128);
+
+    const cachedYumiko = await loadSourceLastGood("YUMIKO_SHOP");
+    const matchedProduct = cachedYumiko.find((p) => p.rawProductId === rawProductId);
+    const productType = matchedProduct?.productType || "account";
+
+    const purchaseBody: Record<string, unknown> = {
+      key: YUMIKO_API_KEY,
+      product_id: rawProductId,
+      quantity: productType === "slot" ? 1 : input.quantity,
+    };
+
+    const inputLines = (input.customerEmail || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (productType === "upgrade_account" && inputLines.length > 0) {
+      purchaseBody.customer_accounts = inputLines;
+      purchaseBody.quantity = inputLines.length;
+    } else if (productType === "slot" && inputLines.length > 0) {
+      purchaseBody.customer_email = inputLines[0];
+      purchaseBody.quantity = 1;
+    } else if (inputLines.length > 1) {
+      purchaseBody.customer_accounts = inputLines;
+      purchaseBody.quantity = inputLines.length;
+    } else if (inputLines.length === 1) {
+      purchaseBody.customer_email = inputLines[0];
+    }
+
+    const url = `${YUMIKO_BASE_URL}/purchase`;
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "Idempotency-Key": idempotencyKey,
+      "User-Agent": "AiShop-MiniApp/1.0",
+    };
+    const loggedBody = JSON.stringify({ ...purchaseBody, key: "***" });
+    let lastError = "YUMIKO_SHOP purchase failed";
+
+    for (let attempt = 1; attempt <= SOURCE_BUY_MAX_ATTEMPTS; attempt++) {
+      const startedAt = Date.now();
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(purchaseBody),
+          cache: "no-store",
+          signal: AbortSignal.timeout(25000),
+        });
+        const durationMs = Date.now() - startedAt;
+        const responseText = await res.text();
+
+        logSourceApiCall({
+          sourceCode: "YUMIKO_SHOP",
+          method: "POST",
+          url,
+          requestBody: loggedBody,
+          requestHeaders: safeHeaders(headers),
+          responseStatus: res.status,
+          responseBody: responseText,
+          durationMs,
+          attempt,
+          orderCode: input.clientOrderCode,
+        });
+
+        let json: {
+          success?: boolean;
+          message?: string;
+          order?: {
+            orderCode?: string;
+            status?: string;
+            productName?: string;
+            productType?: string;
+            customerEmail?: string;
+            fulfillmentStatus?: string;
+          };
+          delivery?: {
+            accounts?: Array<{
+              user?: string;
+              password?: string;
+              verifyEmail?: string | null;
+              expiryText?: string | null;
+              otherInfo?: string | null;
+            }>;
+          };
+        } | null = null;
+        try {
+          json = JSON.parse(responseText);
+        } catch {
+          json = null;
+        }
+
+        if (res.ok && json?.success && json.order) {
+          const accounts = Array.isArray(json.delivery?.accounts) ? json.delivery.accounts : [];
+          let deliveredText = accounts.length > 0 ? formatYumikoDelivery(accounts) : "";
+
+          if (!deliveredText) {
+            const infoParts: string[] = [];
+            if (json.order.customerEmail || inputLines.length > 0) {
+              infoParts.push(
+                `Tài khoản/Email đăng ký: ${json.order.customerEmail || inputLines.join(", ")}`
+              );
+            }
+            if (json.order.fulfillmentStatus === "invited") {
+              infoParts.push(
+                "Trạng thái: Đã gửi lời mời nâng cấp (vui lòng kiểm tra email để chấp nhận)."
+              );
+            } else if (json.order.fulfillmentStatus === "waiting_seller") {
+              infoParts.push(
+                "Trạng thái: Đã thanh toán thành công, hệ thống đang nâng cấp tài khoản cho bạn."
+              );
+            } else {
+              infoParts.push(`Trạng thái đơn: ${json.order.status || "completed"}`);
+            }
+            deliveredText = infoParts.join("\n");
+          }
+
+          return {
+            success: true,
+            sourceCode,
+            orderCode: input.clientOrderCode,
+            deliveredText,
+          };
+        }
+
+        lastError = json?.message || `YUMIKO_SHOP trả lỗi HTTP ${res.status}`;
+        // Fail fast on 400/401/403/404/409 (insufficient balance, invalid key, out of stock)
+        if ([400, 401, 403, 404, 409].includes(res.status)) {
+          return { success: false, sourceCode, message: lastError };
+        }
+      } catch (err) {
+        lastError = `Lỗi kết nối YUMIKO_SHOP: ${err instanceof Error ? err.message : String(err)}`;
+        logSourceApiCall({
+          sourceCode: "YUMIKO_SHOP",
+          method: "POST",
+          url,
+          requestBody: loggedBody,
+          requestHeaders: safeHeaders(headers),
+          durationMs: Date.now() - startedAt,
+          attempt,
+          orderCode: input.clientOrderCode,
+          error: lastError,
+        });
+      }
+
+      if (attempt < SOURCE_BUY_MAX_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    }
+
+    return { success: false, sourceCode, message: lastError };
+  }
+
+  // === ROUTE 3 (Legacy fallback): MATRIX_DIGITAL ===
   if (sourceCode === "MATRIX_DIGITAL") {
     if (!MATRIX_API_KEY) {
       return { success: false, sourceCode, message: "Thiếu cấu hình MATRIX_API_KEY" };

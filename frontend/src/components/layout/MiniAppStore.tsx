@@ -41,6 +41,7 @@ import { BrandSplash } from "@/components/ui/BrandSplash";
 import { ProductIcon } from "@/components/ui/ProductIcon";
 import { Pagination } from "@/components/ui/Pagination";
 import { ClampedText } from "@/components/ui/ClampedText";
+import { AccountCredentialsBox } from "@/components/ui/AccountCredentialsBox";
 import type {
   AppNotification,
   LocalOrderHistoryItem,
@@ -1672,102 +1673,16 @@ export function MiniAppStore({
                       )}
                     </div>
 
-                    {item.customerEmail && (
-                      <div
-                        style={{
-                          background: "#08120c",
-                          padding: 10,
-                          borderRadius: 10,
-                          border: "1px solid var(--border-subtle)",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 6,
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            fontSize: 11.5,
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          <span>Tài khoản nâng cấp đã gửi:</span>
-                          <button
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 4,
-                              color: "var(--green-bright)",
-                              fontSize: 11.5,
-                              fontWeight: 700,
-                            }}
-                            onClick={() => copyText(item.customerEmail || "")}
-                          >
-                            <Copy size={12} /> Sao chép
-                          </button>
-                        </div>
-                        <pre
-                          style={{
-                            whiteSpace: "pre-wrap",
-                            fontSize: 12,
-                            color: "var(--text-primary)",
-                          }}
-                        >
-                          {item.customerEmail}
-                        </pre>
-                      </div>
-                    )}
-
-                    {item.deliveredText && (
-                      <div
-                        style={{
-                          background: "#08120c",
-                          padding: 10,
-                          borderRadius: 10,
-                          border: "1px solid var(--border-strong)",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 6,
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            fontSize: 11.5,
-                            color: "var(--green-bright)",
-                            fontWeight: 700,
-                          }}
-                        >
-                          <span>Thông tin tài khoản / Bàn giao:</span>
-                          <button
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 4,
-                              color: "var(--green-neon)",
-                              fontSize: 11.5,
-                              fontWeight: 700,
-                            }}
-                            onClick={() => copyText(item.deliveredText || "")}
-                          >
-                            <Copy size={12} /> Sao chép
-                          </button>
-                        </div>
-                        <pre
-                          style={{
-                            whiteSpace: "pre-wrap",
-                            fontSize: 12,
-                            color: "var(--green-bright)",
-                          }}
-                        >
-                          {item.deliveredText}
-                        </pre>
-                      </div>
-                    )}
+                    {/* Thông tin tài khoản (Username / Password / Tài khoản nâng cấp) */}
+                    <AccountCredentialsBox
+                      deliveredText={item.deliveredText}
+                      customerEmail={item.customerEmail}
+                      paymentStatus={item.paymentStatus}
+                      onCopy={(text, label) => {
+                        navigator.clipboard?.writeText(text);
+                        showToast(label || "Đã sao chép!");
+                      }}
+                    />
                     <div
                       style={{
                         display: "flex",
@@ -2630,12 +2545,14 @@ export function MiniAppStore({
                       <button
                         className="icon-btn"
                         style={{ width: 34, height: 34 }}
+                        disabled={selectedProduct.quantityFixed === 1}
                         onClick={() =>
-                          setOrderQty((q) =>
-                            selectedProduct.available
+                          setOrderQty((q) => {
+                            if (selectedProduct.quantityFixed === 1) return 1;
+                            return selectedProduct.available
                               ? Math.min(selectedProduct.available, q + 1)
-                              : q + 1
-                          )
+                              : q + 1;
+                          })
                         }
                       >
                         <Plus size={15} />
