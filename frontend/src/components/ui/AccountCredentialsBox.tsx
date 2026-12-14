@@ -10,91 +10,6 @@ interface AccountCredentialsBoxProps {
   onCopy?: (text: string, label?: string) => void;
 }
 
-interface ParsedField {
-  label: string;
-  value: string;
-}
-
-/**
- * Extracts structured credential fields (Username/Email, Password, 2FA, Verify Email, Expiry, Note)
- * from common supplier text formats:
- *  - "Username: foo\nPassword: bar" (YUMIKO_SHOP / formatted)
- *  - "TK: foo | MK: bar" or "Email: foo / Pass: bar"
- *  - "user@example.com|pass123|2fa_key" or "user@example.com:pass123"
- */
-function parseCredentialFields(raw: string): ParsedField[] {
-  const fields: ParsedField[] = [];
-  const lines = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  for (const line of lines) {
-    // Skip section dividers like "--- Tài khoản #1 ---"
-    if (/^-{2,}.*-{2,}$/.test(line)) continue;
-
-    // 1. Key-value lines: "Username: ...", "Password: ...", "Mật khẩu: ...", "2FA: ...", "Email: ..."
-    const kv = line.match(
-      /^(username|user|tài khoản|tai khoan|tk|email|mail|password|pass|mật khẩu|mat khau|mk|2fa|otp|khóa 2fa|khoa 2fa|email xác minh|verify\s*email|hạn sử dụng|expiry|thông tin khác|other\s*info|ghi chú)\s*[:：=]\s*(.+)$/i
-    );
-    if (kv) {
-      const k = kv[1].toLowerCase().trim();
-      const v = kv[2].trim();
-      if (!v) continue;
-      if (/^(username|user|tài khoản|tai khoan|tk|email|mail)$/.test(k)) {
-        fields.push({ label: "Username / Email", value: v });
-      } else if (/^(password|pass|mật khẩu|mat khau|mk)$/.test(k)) {
-        fields.push({ label: "Password", value: v });
-      } else if (/^(2fa|otp|khóa 2fa|khoa 2fa)$/.test(k)) {
-        fields.push({ label: "2FA / OTP", value: v });
-      } else if (/^(email xác minh|verify\s*email)$/.test(k)) {
-        fields.push({ label: "Email xác minh", value: v });
-      } else if (/^(hạn sử dụng|expiry)$/.test(k)) {
-        fields.push({ label: "Hạn sử dụng", value: v });
-      } else {
-        fields.push({ label: "Thông tin thêm", value: v });
-      }
-      continue;
-    }
-
-    // 2. Pipe-delimited credential line: "email|password|2fa|extra"
-    if (line.includes("|") && !line.startsWith("http")) {
-      const parts = line
-        .split("|")
-        .map((p) => p.trim())
-        .filter(Boolean);
-      if (parts.length >= 2 && parts[0].length <= 120 && !parts[0].includes(" ")) {
-        fields.push({ label: "Username / Email", value: parts[0] });
-        fields.push({ label: "Password", value: parts[1] });
-        if (parts[2]) fields.push({ label: "2FA / Mã phụ", value: parts[2] });
-        if (parts.length > 3) {
-          fields.push({ label: "Thông tin thêm", value: parts.slice(3).join(" | ") });
-        }
-        continue;
-      }
-    }
-
-    // 3. Colon-delimited credential line: "user@domain.com:password" (avoid URLs like https://)
-    if (line.includes(":") && !/^https?:\/\//i.test(line)) {
-      const colonIdx = line.indexOf(":");
-      const left = line.slice(0, colonIdx).trim();
-      const right = line.slice(colonIdx + 1).trim();
-      if (
-        left &&
-        right &&
-        !left.includes(" ") &&
-        !right.includes(" ") &&
-        (left.includes("@") || /^[a-zA-Z0-9._-]{3,64}$/.test(left))
-      ) {
-        fields.push({ label: "Username / Email", value: left });
-        fields.push({ label: "Password", value: right });
-      }
-    }
-  }
-
-  return fields;
-}
-
 export function AccountCredentialsBox({
   deliveredText,
   customerEmail,
@@ -104,7 +19,6 @@ export function AccountCredentialsBox({
 }: AccountCredentialsBoxProps) {
   const cleanDelivered = (deliveredText || "").trim();
   const cleanCustomerEmail = (customerEmail || "").trim();
-  const parsedFields = cleanDelivered ? parseCredentialFields(cleanDelivered) : [];
 
   const copy = (text: string, label?: string) => {
     if (onCopy) {
@@ -117,10 +31,10 @@ export function AccountCredentialsBox({
   if (!cleanDelivered && !cleanCustomerEmail) {
     const emptyMsg =
       paymentStatus === "PENDING"
-        ? "Chưa có thông tin tài khoản — đơn hàng đang chờ thanh toán."
+        ? "Chưa có thông tin bàn giao — đơn hàng đang chờ thanh toán."
         : fulfillmentStatus === "FAILED"
-          ? "Chưa có thông tin tài khoản — đơn gặp lỗi từ nguồn, vui lòng liên hệ hỗ trợ."
-          : "Chưa có thông tin tài khoản bàn giao (đang chờ hệ thống / Admin cập nhật).";
+          ? "Chưa có thông tin bàn giao — đơn gặp lỗi từ nguồn, vui lòng liên hệ hỗ trợ."
+          : "Chưa có thông tin bàn giao (đang chờ hệ thống / Admin cập nhật).";
 
     return (
       <div
@@ -175,7 +89,7 @@ export function AccountCredentialsBox({
                 fontWeight: 700,
               }}
             >
-              <KeyRound size={13} /> Thông tin tài khoản (Username / Password)
+              <KeyRound size={13} /> Thông tin tài khoản / Bàn giao
             </span>
             <button
               type="button"
@@ -187,73 +101,21 @@ export function AccountCredentialsBox({
                 fontSize: 11.5,
                 fontWeight: 700,
               }}
-              onClick={() => copy(cleanDelivered, "Đã sao chép thông tin tài khoản!")}
+              onClick={() => copy(cleanDelivered, "Đã sao chép thông tin bàn giao!")}
             >
-              <Copy size={12} /> Sao chép tất cả
+              <Copy size={12} /> Sao chép
             </button>
           </div>
-
-          {parsedFields.length > 0 && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                gap: 6,
-              }}
-            >
-              {parsedFields.map((f, idx) => (
-                <div
-                  key={`${f.label}-${idx}`}
-                  style={{
-                    background: "rgba(34, 197, 94, 0.06)",
-                    border: "1px solid var(--border-subtle)",
-                    borderRadius: 8,
-                    padding: "6px 9px",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    minWidth: 0,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{f.label}</div>
-                    <div
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: 700,
-                        color: "var(--text-primary)",
-                        wordBreak: "break-all",
-                      }}
-                    >
-                      {f.value}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    title={`Sao chép ${f.label}`}
-                    style={{
-                      color: "var(--green-bright)",
-                      padding: 4,
-                      flexShrink: 0,
-                    }}
-                    onClick={() => copy(f.value, `Đã sao chép ${f.label}!`)}
-                  >
-                    <Copy size={13} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
 
           <pre
             style={{
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
-              fontSize: 12,
+              fontSize: 12.5,
+              lineHeight: 1.5,
               color: "var(--green-bright)",
               background: "rgba(0, 0, 0, 0.25)",
-              padding: "8px 10px",
+              padding: "9px 11px",
               borderRadius: 8,
               margin: 0,
             }}

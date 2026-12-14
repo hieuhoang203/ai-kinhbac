@@ -551,7 +551,7 @@ export async function fulfillAltivoxOrderOnce(
         // request never completed at the source.
         const updatedAt = row.updated_at ? new Date(row.updated_at).getTime() : 0;
         const stuckFor = Date.now() - updatedAt;
-        if (!Number.isFinite(updatedAt) || updatedAt === 0 || stuckFor > 10 * 60 * 1000) {
+        if (!Number.isFinite(updatedAt) || updatedAt === 0 || stuckFor > 90 * 1000) {
           const rearmed = await dbQuery(
             `UPDATE orders
              SET fulfillment_status = 'PENDING', updated_at = NOW()
@@ -561,7 +561,7 @@ export async function fulfillAltivoxOrderOnce(
           );
           if (rearmed && rearmed.rows.length > 0) {
             void notifyAdmins(
-              `♻️ ĐƠN ${row.order_code} (payOS #${orderCode}) bị treo ở PROCESSING quá 10 phút — đã tự động cho phép thử lại giao hàng. Vui lòng kiểm tra số dư ví nguồn để đảm bảo không có đơn trùng lặp.`
+              `♻️ ĐƠN ${row.order_code} (payOS #${orderCode}) bị treo ở PROCESSING quá 90 giây — đã tự động cho phép thử lại giao hàng.`
             );
           } else {
             return {
@@ -615,13 +615,22 @@ export async function fulfillAltivoxOrderOnce(
       if (claimed && claimed.rows.length > 0) {
         // Hard guard: once claimed, NEVER allow any catch/fallback path to place a 2nd source order.
         sourceBuyAttempted = true;
-        const sourceResult = await placeOrderAtExactSource({
-          productId: row.product_id,
-          quantity: row.quantity,
-          clientOrderCode: `AI_KinhBAC_${orderCode}`,
-          customerEmail: row.customer_email || undefined,
-          expectedCostUnitPrice: row.cost_unit_price ? Number(row.cost_unit_price) : undefined,
-        });
+        let sourceResult: Awaited<ReturnType<typeof placeOrderAtExactSource>>;
+        try {
+          sourceResult = await placeOrderAtExactSource({
+            productId: row.product_id,
+            quantity: row.quantity,
+            clientOrderCode: `AI_KinhBAC_${orderCode}`,
+            customerEmail: row.customer_email || undefined,
+            expectedCostUnitPrice: row.cost_unit_price ? Number(row.cost_unit_price) : undefined,
+          });
+        } catch (buyErr) {
+          sourceResult = {
+            success: false,
+            sourceCode: "ALTIVOX",
+            message: buyErr instanceof Error ? buyErr.message : String(buyErr),
+          };
+        }
 
         const ok = sourceResult.success;
         const sourceCode = ok ? sourceResult.orderCode || `AI_KinhBAC_${orderCode}` : null;

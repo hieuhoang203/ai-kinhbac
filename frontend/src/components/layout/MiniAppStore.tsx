@@ -499,20 +499,28 @@ export function MiniAppStore({
     return () => clearInterval(t);
   }, [recentOrders.length]);
 
-  // Refresh prices & notifications silently when user returns to the Mini App (zero idle SSE cost on Vercel)
+  const paymentSessionRef = useRef<PayOsPaymentSession | null>(null);
+  paymentSessionRef.current = paymentSession;
+
+  // Refresh prices & notifications silently when user returns to the Mini App
+  // (skip while a QR payment modal is open so we never interrupt payment auto-detection!)
   useEffect(() => {
     const onVisibilityOrFocus = () => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && !paymentSessionRef.current) {
         fetchLiveData(true);
         void fetchNotifications();
       }
     };
     window.addEventListener("focus", onVisibilityOrFocus);
-    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onResumeOrFocus);
+
+    function onResumeOrFocus() {
+      onVisibilityOrFocus();
+    }
 
     return () => {
       window.removeEventListener("focus", onVisibilityOrFocus);
-      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onResumeOrFocus);
     };
   }, [fetchLiveData, fetchNotifications]);
 
@@ -748,12 +756,21 @@ export function MiniAppStore({
       checkingPaymentRef.current = true;
       if (!silent) setIsCheckingPayment(true);
       try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 18_000);
         const res = await fetch(
           `/api/payments/status/${session.orderCode}?token=${encodeURIComponent(session.orderToken)}`,
-          { cache: "no-store" }
+          { cache: "no-store", signal: controller.signal }
         );
+        clearTimeout(timer);
+
         const data = await decodeApiResponse<PayOsStatusResponse>(res);
-        if (!res.ok || !data.success) return;
+        if (!res.ok || !data.success) {
+          if (!silent) {
+            setOrderError(data?.message || `Không thể kiểm tra giao dịch (HTTP ${res.status})`);
+          }
+          return;
+        }
 
         if (data.status === "PAID" && data.fulfillment) {
           if (data.fulfillment.inProgress) {
@@ -775,7 +792,7 @@ export function MiniAppStore({
         }
       } catch {
         if (!silent) {
-          showToast("Không thể kiểm tra giao dịch lúc này.");
+          showToast("Không thể kiểm tra giao dịch lúc này. Vui lòng thử lại.");
         }
       } finally {
         checkingPaymentRef.current = false;
@@ -785,45 +802,72 @@ export function MiniAppStore({
     [applyFulfillmentResult]
   );
 
+  // Keep latest payment refs so SSE + polling never tear down on unrelated re-renders
+  const activePaymentCtxRef = useRef<{
+    session: PayOsPaymentSession | null;
+    product: SourceProduct | null;
+    qty: number;
+    apply: typeof applyFulfillmentResult;
+    check: typeof checkPaymentNow;
+  }>({
+    session: paymentSession,
+    product: selectedProduct,
+    qty: orderQty,
+    apply: applyFulfillmentResult,
+    check: checkPaymentNow,
+  });
+  activePaymentCtxRef.current = {
+    session: paymentSession,
+    product: selectedProduct,
+    qty: orderQty,
+    apply: applyFulfillmentResult,
+    check: checkPaymentNow,
+  };
+
+  const activeOrderCode = paymentSession?.orderCode ?? null;
+  const isPaymentTerminal =
+    Boolean(orderResult) ||
+    paymentStatus === "PAID" ||
+    paymentStatus === "CANCELLED" ||
+    paymentStatus === "EXPIRED";
+
   // Dual-layer real-time payment detection:
   // 1) SSE stream (pushes immediately when payOS Webhook hits any Vercel instance via Redis/DB)
-  // 2) Silent auto-poll every 3.5s + instant check when returning from Banking App to Telegram
+  // 2) Silent auto-poll every 3s + instant check when returning from Banking App to Telegram
   useEffect(() => {
-    if (
-      !paymentSession ||
-      !selectedProduct ||
-      orderResult ||
-      paymentStatus === "PAID" ||
-      paymentStatus === "CANCELLED" ||
-      paymentStatus === "EXPIRED"
-    ) {
+    if (!activeOrderCode || isPaymentTerminal) {
       return;
     }
 
     let stopped = false;
-    const es = new EventSource(`/api/payments/events/${paymentSession.orderCode}`);
+    const es = new EventSource(`/api/payments/events/${activeOrderCode}`);
     es.addEventListener("paid", (event) => {
       if (stopped) return;
       try {
         const payload = JSON.parse((event as MessageEvent).data) as {
           fulfillment?: SourceOrderResponse;
         };
-        if (payload.fulfillment) {
+        const ctx = activePaymentCtxRef.current;
+        if (payload.fulfillment && !payload.fulfillment.inProgress && ctx.session && ctx.product) {
           stopped = true;
-          applyFulfillmentResult(payload.fulfillment, paymentSession, selectedProduct, orderQty);
+          ctx.apply(payload.fulfillment, ctx.session, ctx.product, ctx.qty);
+          es.close();
         }
-      } finally {
-        es.close();
+      } catch {
+        // ignore malformed SSE chunk
       }
     });
 
     const triggerSilentCheck = () => {
       if (stopped) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      void checkPaymentNow(paymentSession, selectedProduct, orderQty, true);
+      const ctx = activePaymentCtxRef.current;
+      if (ctx.session && ctx.product) {
+        void ctx.check(ctx.session, ctx.product, ctx.qty, true);
+      }
     };
 
-    const pollInterval = setInterval(triggerSilentCheck, 3500);
+    const pollInterval = setInterval(triggerSilentCheck, 3000);
     const onResume = () => {
       if (document.visibilityState === "visible") {
         triggerSilentCheck();
@@ -839,15 +883,7 @@ export function MiniAppStore({
       document.removeEventListener("visibilitychange", onResume);
       es.close();
     };
-  }, [
-    paymentSession,
-    selectedProduct,
-    orderQty,
-    orderResult,
-    paymentStatus,
-    applyFulfillmentResult,
-    checkPaymentNow,
-  ]);
+  }, [activeOrderCode, isPaymentTerminal]);
 
   const handleLookupOrder = async () => {
     const code = lookupCode.trim();
