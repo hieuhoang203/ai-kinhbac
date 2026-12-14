@@ -40,10 +40,25 @@ export async function redisSetNx(
   value: string,
   ttlSeconds: number
 ): Promise<boolean | null> {
-  // Returns true = acquired, false = already held, null = Redis unavailable.
+  // Returns true = acquired, false = already held, null = Redis unavailable/error.
   if (!isRedisConfigured()) return null;
-  const result = await redisCommand<string>(["SET", key, value, "EX", ttlSeconds, "NX"]);
-  return result === "OK";
+  try {
+    const res = await fetch(REDIS_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${REDIS_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["SET", key, value, "EX", ttlSeconds, "NX"]),
+      cache: "no-store",
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { result?: string | null };
+    return json.result === "OK";
+  } catch {
+    return null;
+  }
 }
 
 export async function redisSetJson(

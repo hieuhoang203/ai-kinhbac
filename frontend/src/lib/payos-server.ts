@@ -588,19 +588,10 @@ export async function fulfillAltivoxOrderOnce(
         }
       }
 
-      // PENDING -> acquire distributed lock before claiming, so that on
-      // multi-instance deployments only ONE caller ever reaches the source buy.
-      const lockAcquired = await claimFulfillmentLock(orderCode);
-      if (lockAcquired === false) {
-        return {
-          success: true,
-          inProgress: true,
-          orderCode: `AI_KinhBAC_${orderCode}`,
-          deliveredText:
-            "Đơn hàng của bạn đã được ghi nhận và đang được hệ thống giao. Vui lòng kiểm tra lại trong tab Đơn hàng sau ít giây.",
-        };
-      }
-
+      // Atomic PostgreSQL claim: ONLY ONE caller across all Vercel Serverless instances
+      // can ever transition fulfillment_status from PENDING -> PROCESSING.
+      // (No Redis gate needed here — Postgres row-level locking is strictly stronger and
+      // never blocks orders if Upstash Redis has a transient error or quota limit.)
       const claimed = await dbQuery(
         `UPDATE orders
          SET payment_status = 'PAID',
@@ -639,17 +630,22 @@ export async function fulfillAltivoxOrderOnce(
           ? sourceResult.message || `Đã nhận thanh toán nhưng gọi nguồn ${sourceResult.sourceCode} thất bại`
           : null;
 
-        await dbQuery(
-          `UPDATE orders
-           SET fulfillment_status = $2,
-               source_order_code = $3,
-               delivered_text = $4,
-               error_message = $5,
-               fulfilled_at = CASE WHEN $2 = 'FULFILLED' THEN NOW() ELSE fulfilled_at END,
-               updated_at = NOW()
-           WHERE payos_order_code = $1`,
-          [orderCode, ok ? "FULFILLED" : "FAILED", sourceCode, delivered, errMsg]
-        );
+        const nextStatus = ok ? "FULFILLED" : "FAILED";
+        try {
+          await dbQuery(
+            `UPDATE orders
+             SET fulfillment_status = $2::varchar,
+                 source_order_code = $3,
+                 delivered_text = $4,
+                 error_message = $5,
+                 fulfilled_at = CASE WHEN $2::varchar = 'FULFILLED' THEN NOW() ELSE fulfilled_at END,
+                 updated_at = NOW()
+             WHERE payos_order_code = $1`,
+            [orderCode, nextStatus, sourceCode, delivered, errMsg]
+          );
+        } catch (updateErr) {
+          console.error("CRITICAL: Failed to update orders row after source buy:", updateErr);
+        }
 
         // Publish result to Redis & EventEmitter IMMEDIATELY so SSE / client auto-check
         // receives credentials right away without waiting for Telegram / Sheets calls!
