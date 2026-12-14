@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { encryptPayload } from "@/lib/payload-crypto";
 import { checkPayOsStatusAndFulfill } from "@/lib/payos-server";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ orderCode: string }> }

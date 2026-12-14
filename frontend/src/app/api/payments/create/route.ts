@@ -4,6 +4,8 @@ import { encryptPayload, parseEncryptedOrPlainJson } from "@/lib/payload-crypto"
 import { createPayOsPayment } from "@/lib/payos-server";
 import { calculateSellingPrice, getPricingConfigAsync } from "@/lib/pricing";
 
+export const maxDuration = 30;
+
 export async function POST(req: NextRequest) {
   try {
     const body = await parseEncryptedOrPlainJson<Record<string, unknown>>(req);

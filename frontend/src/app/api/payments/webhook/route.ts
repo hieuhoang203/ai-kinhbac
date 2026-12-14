@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fulfillAltivoxOrderOnce, verifyPayOsWebhook } from "@/lib/payos-server";
 
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   try {
     const payload = (await req.json()) as Record<string, unknown>;

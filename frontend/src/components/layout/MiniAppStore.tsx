@@ -2541,9 +2541,11 @@ export function MiniAppStore({
 
                   <div className="status-chip">
                     <Loader2 size={13} />
-                    {isCheckingPayment
-                      ? "Đang kiểm tra giao dịch..."
-                      : "Tự động ghi nhận ngay khi chuyển khoản thành công"}
+                    {paymentStatus === "PROCESSING"
+                      ? "Đã nhận chuyển khoản! Đang lấy thông tin tài khoản..."
+                      : isCheckingPayment
+                        ? "Đang kiểm tra giao dịch..."
+                        : "Tự động ghi nhận ngay khi chuyển khoản thành công"}
                   </div>
 
                   <div className="panel-card" style={{ width: "100%", gap: 10 }}>

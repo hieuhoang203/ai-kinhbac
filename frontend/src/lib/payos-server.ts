@@ -97,17 +97,9 @@ async function fetchYumikoBalance(): Promise<SourceBalanceInfo> {
 }
 
 export async function fetchAllSourceBalances(): Promise<SourceBalanceInfo[]> {
-  const [altivox, catai, yumiko] = await Promise.allSettled([
-    fetchAltivoxBalance(),
-    fetchCatAiBalance(),
-    fetchYumikoBalance(),
-  ]);
-
-  const results: SourceBalanceInfo[] = [];
-  if (altivox.status === "fulfilled") results.push(altivox.value);
-  if (catai.status === "fulfilled") results.push(catai.value);
-  if (yumiko.status === "fulfilled") results.push(yumiko.value);
-  return results;
+  // Single unified supplier: ALTIVOX
+  const altivox = await fetchAltivoxBalance();
+  return [altivox];
 }
 
 /**
@@ -650,11 +642,29 @@ export async function fulfillAltivoxOrderOnce(
           [orderCode, ok ? "FULFILLED" : "FAILED", sourceCode, delivered, errMsg]
         );
 
+        // Publish result to Redis & EventEmitter IMMEDIATELY so SSE / client auto-check
+        // receives credentials right away without waiting for Telegram / Sheets calls!
+        const result: FulfillmentResult = customerSafeFulfillment(
+          ok
+            ? { success: true, orderCode: sourceCode || undefined, deliveredText: delivered || undefined }
+            : { success: false, refunded: Boolean(sourceResult.refunded), message: errMsg || undefined }
+        );
+        const stored = getPendingMap().get(orderCode);
+        if (stored) stored.fulfillmentResult = result;
+        await redisSetJson(`aishop:payment:fulfilled:${orderCode}`, result, 3600);
+        getPaymentEmitter().emit(`paid:${orderCode}`, {
+          orderCode,
+          status: "PAID",
+          fulfillment: result,
+        } satisfies PaymentPushEvent);
+
+        // Run buyer Telegram, customer stats/referral, admin Telegram + Altivox balance,
+        // and Google Sheets sync IN PARALLEL so total latency stays minimal on Vercel!
+        const postTasks: Promise<unknown>[] = [];
+
         if (ok && row.telegram_user_id) {
           const buyerId = Number(row.telegram_user_id);
 
-          // Strip only Altivox internal system warning sentences from deliveredText
-          // (preserve account/credential info that may share the same line)
           let cleanDelivered: string | undefined = delivered ?? undefined;
           if (cleanDelivered) {
             const warningPatterns = [
@@ -678,135 +688,127 @@ export async function fulfillAltivoxOrderOnce(
             cleanDelivered = cleaned || undefined;
           }
 
-          // Send purchased product / delivered credentials directly to buyer's Telegram chat
-          // (ONLY order details, credentials, and thank-you note — NEVER source balances)
-          await sendTelegramText(
-            buyerId,
-            `ĐẶT HÀNG THÀNH CÔNG!\n\n` +
-              `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
-              `Mã đơn: ${sourceCode || row.order_code}\n` +
-              `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-              (cleanDelivered ? `\nThông tin tài khoản:\n${cleanDelivered}\n` : "") +
-              `\nCảm ơn bạn đã tin tưởng và mua hàng tại AI Kinh Bắc! Bạn có thể xem lại thông tin tài khoản và Thẻ Bảo Hành bất cứ lúc nào trong tab Đơn hàng của Mini App.`
+          // Buyer Telegram: ONLY order info, credentials, and thank-you note (NEVER source balance)
+          postTasks.push(
+            sendTelegramText(
+              buyerId,
+              `ĐẶT HÀNG THÀNH CÔNG!\n\n` +
+                `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
+                `Mã đơn: ${sourceCode || row.order_code}\n` +
+                `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+                (cleanDelivered ? `\nThông tin tài khoản:\n${cleanDelivered}\n` : "") +
+                `\nCảm ơn bạn đã tin tưởng và mua hàng tại AI Kinh Bắc! Bạn có thể xem lại thông tin tài khoản và Thẻ Bảo Hành bất cứ lúc nào trong tab Đơn hàng của Mini App.`
+            )
           );
 
-          await dbQuery(
-            `UPDATE customers
-             SET total_orders = total_orders + 1,
-                 total_spent = total_spent + $2,
-                 last_seen_at = NOW()
-             WHERE telegram_user_id = $1`,
-            [buyerId, Number(row.total_amount)]
-          );
-
-          // Reward referrer (+5,000 VND) on buyer's first qualifying paid order (>= 50,000 VND)
-          const MIN_REFERRAL_ORDER_VND = 50_000;
-          const REFERRAL_REWARD_VND = 5_000;
-          if (Number(row.total_amount) >= MIN_REFERRAL_ORDER_VND) {
-            const buyerRes = await dbQuery<{
-              referred_by: string | null;
-              already_rewarded: boolean;
-            }>(
-              `SELECT c.referred_by,
-                      EXISTS (
-                        SELECT 1 FROM orders o
-                        WHERE o.telegram_user_id = $1 AND o.referral_rewarded = TRUE
-                      ) AS already_rewarded
-               FROM customers c
-               WHERE c.telegram_user_id = $1`,
-              [buyerId]
-            );
-            const buyerInfo = buyerRes?.rows[0];
-            if (buyerInfo && buyerInfo.referred_by && !buyerInfo.already_rewarded) {
-              const referrerId = Number(buyerInfo.referred_by);
+          postTasks.push(
+            (async () => {
               await dbQuery(
                 `UPDATE customers
-                 SET referral_count = referral_count + 1,
-                     reward_balance = reward_balance + $2
+                 SET total_orders = total_orders + 1,
+                     total_spent = total_spent + $2,
+                     last_seen_at = NOW()
                  WHERE telegram_user_id = $1`,
-                [referrerId, REFERRAL_REWARD_VND]
+                [buyerId, Number(row.total_amount)]
               );
-              await dbQuery(
-                `UPDATE orders SET referrer_id = $2, referral_rewarded = TRUE WHERE payos_order_code = $1`,
-                [orderCode, referrerId]
+
+              const MIN_REFERRAL_ORDER_VND = 50_000;
+              const REFERRAL_REWARD_VND = 5_000;
+              if (Number(row.total_amount) >= MIN_REFERRAL_ORDER_VND) {
+                const buyerRes = await dbQuery<{
+                  referred_by: string | null;
+                  already_rewarded: boolean;
+                }>(
+                  `SELECT c.referred_by,
+                          EXISTS (
+                            SELECT 1 FROM orders o
+                            WHERE o.telegram_user_id = $1 AND o.referral_rewarded = TRUE
+                          ) AS already_rewarded
+                   FROM customers c
+                   WHERE c.telegram_user_id = $1`,
+                  [buyerId]
+                );
+                const buyerInfo = buyerRes?.rows[0];
+                if (buyerInfo && buyerInfo.referred_by && !buyerInfo.already_rewarded) {
+                  const referrerId = Number(buyerInfo.referred_by);
+                  await dbQuery(
+                    `UPDATE customers
+                     SET referral_count = referral_count + 1,
+                         reward_balance = reward_balance + $2
+                     WHERE telegram_user_id = $1`,
+                    [referrerId, REFERRAL_REWARD_VND]
+                  );
+                  await dbQuery(
+                    `UPDATE orders SET referrer_id = $2, referral_rewarded = TRUE WHERE payos_order_code = $1`,
+                    [orderCode, referrerId]
+                  );
+                  await sendTelegramText(
+                    referrerId,
+                    `Chúc mừng! Bạn bè bạn giới thiệu vừa mua đơn hàng từ 50.000đ thành công.\nBạn vừa được cộng +5.000đ vào Ví Điểm Thưởng AI Kinh Bắc!`
+                  );
+                }
+              }
+            })()
+          );
+        }
+
+        // Admin Telegram: includes credentials + Altivox source wallet balance
+        postTasks.push(
+          (async () => {
+            const balances = await fetchAllSourceBalances();
+            const balanceSummary = formatBalanceSummary(balances);
+            const customerLine = `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})`;
+
+            if (ok) {
+              const accountBlock = [
+                delivered ? `\n🔑 Thông tin tài khoản bàn giao:\n${delivered}` : "",
+                row.customer_email ? `\n📧 TK khách gửi nâng cấp:\n${row.customer_email}` : "",
+              ]
+                .filter(Boolean)
+                .join("");
+
+              await notifyAdmins(
+                `✅ ĐƠN THÀNH CÔNG — ${row.quantity}x ${row.product_name}\n` +
+                  `${customerLine}\n` +
+                  `Mã đơn: ${row.order_code}\n` +
+                  `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+                  `Nguồn: ${sourceResult.sourceCode || "ALTIVOX"}` +
+                  accountBlock +
+                  balanceSummary
               );
-              void sendTelegramText(
-                referrerId,
-                `Chúc mừng! Bạn bè bạn giới thiệu vừa mua đơn hàng từ 50.000đ thành công.\nBạn vừa được cộng +5.000đ vào Ví Điểm Thưởng AI Kinh Bắc!`
+            } else {
+              await notifyAdmins(
+                `🚨 CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${sourceResult.sourceCode}!\n` +
+                  `Mã đơn: ${row.order_code} (payOS #${orderCode})\n` +
+                  `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
+                  `${customerLine}\n` +
+                  `Số tiền khách đã chuyển: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+                  `Lỗi từ nguồn: ${errMsg || "Không rõ"}` +
+                  balanceSummary
               );
             }
-          }
-        }
-
-        // Fetch all 3 active source wallet balances (with 4s timeout each) and notify Admin
-        // so serverless functions never terminate before Telegram notification is delivered.
-        try {
-          const balances = await fetchAllSourceBalances();
-          const balanceSummary = formatBalanceSummary(balances);
-          const customerLine = `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})`;
-
-          if (ok) {
-            const accountBlock = [
-              delivered ? `\n🔑 Thông tin tài khoản bàn giao:\n${delivered}` : "",
-              row.customer_email ? `\n📧 TK khách gửi nâng cấp:\n${row.customer_email}` : "",
-            ]
-              .filter(Boolean)
-              .join("");
-
-            await notifyAdmins(
-              `✅ ĐƠN THÀNH CÔNG — ${row.quantity}x ${row.product_name}\n` +
-                `${customerLine}\n` +
-                `Mã đơn: ${row.order_code}\n` +
-                `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-                `Nguồn: ${sourceResult.sourceCode || "N/A"}` +
-                accountBlock +
-                balanceSummary
-            );
-          } else {
-            await notifyAdmins(
-              `🚨 CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${sourceResult.sourceCode}!\n` +
-                `Mã đơn: ${row.order_code} (payOS #${orderCode})\n` +
-                `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
-                `${customerLine}\n` +
-                `Số tiền khách đã chuyển: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-                `Lỗi từ nguồn: ${errMsg || "Không rõ"}` +
-                balanceSummary
-            );
-          }
-        } catch {
-          // balance/admin notification must never break fulfillment
-        }
-
-        // Auto-sync paid order into monthly Google Sheet tab (non-blocking)
-        void appendOrderToGoogleSheet({
-          sheetMonth: row.sheet_month || getSheetMonthLabel(new Date()),
-          customerName: row.customer_name || row.telegram_username || "Khách hàng",
-          orderCode: row.order_code || `AI_KinhBAC_${orderCode}`,
-          sourceOrderCode: sourceCode || undefined,
-          telegramUsername: row.telegram_username || undefined,
-          telegramUserId: row.telegram_user_id || undefined,
-          productName: `${row.quantity}x ${row.product_name}`,
-          purchaseDate: new Date().toISOString(),
-          totalAmount: Number(row.total_amount),
-          warrantyDays: row.warranty_days ?? 30,
-          warrantyStatus: ok ? "Đang bảo hành" : "Chờ xử lý nguồn",
-          note: errMsg || "",
-        });
-
-        const result: FulfillmentResult = customerSafeFulfillment(
-          ok
-            ? { success: true, orderCode: sourceCode || undefined, deliveredText: delivered || undefined }
-            : { success: false, refunded: Boolean(sourceResult.refunded), message: errMsg || undefined }
+          })()
         );
 
-        const stored = getPendingMap().get(orderCode);
-        if (stored) stored.fulfillmentResult = result;
-        await redisSetJson(`aishop:payment:fulfilled:${orderCode}`, result, 3600);
-        getPaymentEmitter().emit(`paid:${orderCode}`, {
-          orderCode,
-          status: "PAID",
-          fulfillment: result,
-        } satisfies PaymentPushEvent);
+        // Google Sheet monthly sync
+        postTasks.push(
+          appendOrderToGoogleSheet({
+            sheetMonth: row.sheet_month || getSheetMonthLabel(new Date()),
+            customerName: row.customer_name || row.telegram_username || "Khách hàng",
+            orderCode: row.order_code || `AI_KinhBAC_${orderCode}`,
+            sourceOrderCode: sourceCode || undefined,
+            telegramUsername: row.telegram_username || undefined,
+            telegramUserId: row.telegram_user_id || undefined,
+            productName: `${row.quantity}x ${row.product_name}`,
+            purchaseDate: new Date().toISOString(),
+            totalAmount: Number(row.total_amount),
+            warrantyDays: row.warranty_days ?? 30,
+            warrantyStatus: ok ? "Đang bảo hành" : "Chờ xử lý nguồn",
+            note: errMsg || "",
+          })
+        );
+
+        await Promise.allSettled(postTasks);
         return result;
       }
 
@@ -911,6 +913,19 @@ export async function checkPayOsStatusAndFulfill(
   orderCode: number,
   orderToken?: string
 ) {
+  // Fast path: if webhook already fulfilled this order in RAM/Redis/PostgreSQL, return immediately!
+  const alreadyFulfilled = await getFulfilledResultAsync(orderCode);
+  if (alreadyFulfilled && !alreadyFulfilled.inProgress) {
+    return {
+      success: true,
+      orderCode,
+      status: "PAID",
+      amountPaid: 0,
+      amountRemaining: 0,
+      fulfillment: alreadyFulfilled,
+    };
+  }
+
   const res = await fetch(`${PAYOS_BASE_URL}/v2/payment-requests/${orderCode}`, {
     method: "GET",
     headers: {
@@ -918,6 +933,7 @@ export async function checkPayOsStatusAndFulfill(
       "x-api-key": PAYOS_API_KEY,
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(8000),
   });
 
   const json = await res.json().catch(() => null);

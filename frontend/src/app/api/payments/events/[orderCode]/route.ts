@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { getFulfilledResultAsync, subscribePaymentEvent } from "@/lib/payos-server";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(
   req: NextRequest,

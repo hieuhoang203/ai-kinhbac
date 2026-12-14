@@ -2800,7 +2800,10 @@ export default function AdminPricingPage() {
                       <span>Lúc: {formatDateTime(log.created_at)}</span>
                     </div>
                     {expanded && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      <div
+                        style={{ display: "flex", flexDirection: "column", gap: 8 }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {log.request_headers && (
                           <details>
                             <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--text-secondary)" }}>
@@ -2824,13 +2827,14 @@ export default function AdminPricingPage() {
                           </details>
                         )}
                         {log.request_body && (
-                          <details>
-                            <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--text-secondary)" }}>
+                          <details open>
+                            <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--green-bright)", fontWeight: 700 }}>
                               Request body
                             </summary>
                             <pre
                               style={{
                                 whiteSpace: "pre-wrap",
+                                wordBreak: "break-word",
                                 fontSize: 11.5,
                                 background: "#08140d",
                                 border: "1px solid var(--border-strong)",
@@ -2846,13 +2850,14 @@ export default function AdminPricingPage() {
                           </details>
                         )}
                         {log.response_body && (
-                          <details>
-                            <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--text-secondary)" }}>
+                          <details open>
+                            <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--green-bright)", fontWeight: 700 }}>
                               Response body
                             </summary>
                             <pre
                               style={{
                                 whiteSpace: "pre-wrap",
+                                wordBreak: "break-word",
                                 fontSize: 11.5,
                                 background: "#08140d",
                                 border: "1px solid var(--border-strong)",

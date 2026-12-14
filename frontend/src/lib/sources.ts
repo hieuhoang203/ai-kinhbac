@@ -76,7 +76,7 @@ const YUMIKO_BASE_URL = (
 ).replace(/\/+$/, "");
 const YUMIKO_API_KEY = (process.env.YUMIKO_API_KEY || "").trim();
 
-// Strict per-source product filters as specified by shop owner
+// Unified single-source product filters (100% ALTIVOX)
 const ALTIVOX_ALLOWED_PATTERNS = [
   /chat\s*gpt|\bgpt\b|gpt[-\s]?\d|openai|open\s*ai|sora/i,
   /claude/i,
@@ -87,6 +87,9 @@ const ALTIVOX_ALLOWED_PATTERNS = [
   /eleven\s*labs?/i,
   /grok/i,
   /muse\s*ai/i,
+  /cap\s*cut/i,
+  /you\s*tube|\bytb\b/i,
+  /canva/i,
 ];
 
 const CATAI_ALLOWED_PATTERNS = [/cap\s*cut/i];
@@ -147,7 +150,8 @@ export function parseSourceFromProductId(productId: string): {
 }
 
 /**
- * 1. ALTIVOX — ONLY ChatGPT, API Claude, Figma, Notion, Spotify, ElevenLabs
+ * 1. ALTIVOX — Unified single source for ALL products:
+ *    ChatGPT/OpenAI, Claude, Gemini, Grok, Muse AI, Figma, Notion, Spotify, ElevenLabs, CapCut, YouTube, Canva
  */
 async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
   try {
@@ -187,6 +191,9 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
           .join(" ");
         const isGemini = /gemini/i.test(hay);
         const isGrok = /grok/i.test(hay);
+        const isCapCut = /cap\s*cut/i.test(hay);
+        const isCanva = /canva/i.test(hay);
+        const isYouTube = /you\s*tube|\bytb\b/i.test(hay);
         const normalizedCategory = isGemini
           ? {
               categoryId: "cat_gemini",
@@ -205,7 +212,34 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
                 parentCategoryName: null,
                 categoryPath: ["Grok"],
               }
-            : {};
+            : isCapCut
+              ? {
+                  categoryId: "cat_capcut",
+                  category: "CapCut",
+                  categoryName: "CapCut",
+                  parentCategoryId: null,
+                  parentCategoryName: null,
+                  categoryPath: ["CapCut"],
+                }
+              : isCanva
+                ? {
+                    categoryId: "cat_canva",
+                    category: "Canva",
+                    categoryName: "Canva",
+                    parentCategoryId: null,
+                    parentCategoryName: null,
+                    categoryPath: ["Canva"],
+                  }
+                : isYouTube
+                  ? {
+                      categoryId: "cat_youtube",
+                      category: "YouTube",
+                      categoryName: "YouTube",
+                      parentCategoryId: null,
+                      parentCategoryName: null,
+                      categoryPath: ["YouTube"],
+                    }
+                  : {};
         return {
           ...p,
           ...normalizedCategory,
@@ -416,27 +450,19 @@ function formatYumikoDelivery(
 }
 
 /**
- * Fetches & merges live products from ALL 3 active sources in parallel with strict per-source filtering:
- * - ALTIVOX: ChatGPT/GPT/OpenAI, Claude, Figma, Notion, Spotify, ElevenLabs, Grok, Muse AI
- * - CAT_AI: CapCut
- * - YUMIKO_SHOP: YouTube & Canva (replaces slow MATRIX_DIGITAL)
+ * Fetches live products exclusively from ALTIVOX (single unified supplier).
+ * All categories (ChatGPT, Claude, Gemini, Grok, Muse AI, Figma, Notion, Spotify,
+ * ElevenLabs, CapCut, YouTube, Canva) are served from ALTIVOX.
  */
 export async function fetchAllSourcesCatalog(): Promise<{
   success: boolean;
   categories: SourceCategory[];
   products: SourceProduct[];
 }> {
-  const [altivoxRes, catAiRes, yumikoRes] = await Promise.allSettled([
-    fetchAltivoxProducts(),
-    fetchCatAiProducts(),
-    fetchYumikoProducts(),
-  ]);
-
-  const products: SourceProduct[] = [
-    ...(altivoxRes.status === "fulfilled" ? altivoxRes.value : []),
-    ...(catAiRes.status === "fulfilled" ? catAiRes.value : []),
-    ...(yumikoRes.status === "fulfilled" ? yumikoRes.value : []),
-  ].filter((p) => p.available == null || Number(p.available) > 0);
+  const altivoxList = await fetchAltivoxProducts();
+  const products: SourceProduct[] = altivoxList.filter(
+    (p) => p.available == null || Number(p.available) > 0
+  );
 
   // Build clean category list directly from active merged products
   const catMap = new Map<string, SourceCategory>();
@@ -1106,13 +1132,18 @@ export async function placeOrderAtExactSource(input: {
       method: "POST",
       body: altivoxBody,
     });
+    const rawRespJson = JSON.stringify(data ?? null);
     await logSourceApiCall({
       sourceCode: "ALTIVOX",
       method: "POST",
-      url: "callAltivox:/internal-source/v1/orders",
+      url: "https://api.altivoxai.com/api/v1/internal-source/v1/orders",
       requestBody: altivoxBody,
+      requestHeaders: JSON.stringify({
+        "Content-Type": "application/json",
+        "X-Source-Api-Key": "***",
+      }),
       responseStatus: status,
-      responseBody: JSON.stringify(data ?? null),
+      responseBody: rawRespJson,
       durationMs: Date.now() - altivoxStartedAt,
       attempt,
       orderCode: input.clientOrderCode,
@@ -1135,7 +1166,7 @@ export async function placeOrderAtExactSource(input: {
 
       if (!deliveredText && supplierOrderCode) {
         for (let pollIdx = 1; pollIdx <= 2; pollIdx++) {
-          await new Promise((r) => setTimeout(r, 1500));
+          await new Promise((r) => setTimeout(r, 1200));
           const pollStart = Date.now();
           try {
             const lookup = await callAltivox(`/orders/${encodeURIComponent(supplierOrderCode)}`, {
@@ -1144,7 +1175,7 @@ export async function placeOrderAtExactSource(input: {
             await logSourceApiCall({
               sourceCode: "ALTIVOX",
               method: "GET",
-              url: `callAltivox:/internal-source/v1/orders/${supplierOrderCode}`,
+              url: `https://api.altivoxai.com/api/v1/internal-source/v1/orders/${supplierOrderCode}`,
               responseStatus: lookup.status,
               responseBody: JSON.stringify(lookup.data ?? null),
               durationMs: Date.now() - pollStart,
@@ -1161,12 +1192,37 @@ export async function placeOrderAtExactSource(input: {
             await logSourceApiCall({
               sourceCode: "ALTIVOX",
               method: "GET",
-              url: `callAltivox:/internal-source/v1/orders/${supplierOrderCode}`,
+              url: `https://api.altivoxai.com/api/v1/internal-source/v1/orders/${supplierOrderCode}`,
               durationMs: Date.now() - pollStart,
               attempt: pollIdx,
               orderCode: input.clientOrderCode,
               error: pollErr instanceof Error ? pollErr.message : String(pollErr),
             });
+          }
+        }
+      }
+
+      // Ultimate fallback: if Altivox returned success:true with customerEmail (upgrade order)
+      // or an unknown field name, never leave deliveredText blank!
+      if (!deliveredText) {
+        if (input.customerEmail) {
+          deliveredText = `Tài khoản/Email nâng cấp: ${input.customerEmail}\nTrạng thái: Đã gửi yêu cầu nâng cấp thành công.`;
+        } else {
+          const fallbackLines: string[] = [];
+          for (const [k, v] of Object.entries(d)) {
+            if (
+              ["success", "orderCode", "status", "refunded", "totalPrice", "price", "quantity", "createdAt", "updatedAt"].includes(k)
+            ) {
+              continue;
+            }
+            if (typeof v === "string" && v.trim()) {
+              fallbackLines.push(`${k}: ${v.trim()}`);
+            } else if (v && typeof v === "object") {
+              fallbackLines.push(`${k}: ${JSON.stringify(v)}`);
+            }
+          }
+          if (fallbackLines.length > 0) {
+            deliveredText = fallbackLines.join("\n");
           }
         }
       }
