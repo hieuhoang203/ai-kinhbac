@@ -1,4 +1,5 @@
 import { callAltivox } from "@/lib/altivox-server";
+import { normalizeSupplierDelivery } from "@/lib/delivery-normalizer";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
 import { logSourceApiCall, safeHeaders } from "@/lib/source-api-log";
 import type { SourceCategory, SourceCode, SourceProduct } from "@/types";
@@ -612,7 +613,7 @@ async function catAiBuyAttempt(
     const durationMs = Date.now() - startedAt;
     const responseText = await res.text();
 
-    logSourceApiCall({
+    await logSourceApiCall({
       sourceCode: "CAT_AI",
       method: "POST",
       url,
@@ -641,13 +642,15 @@ async function catAiBuyAttempt(
     }
 
     if (res.ok && json?.success && json.data) {
-      const accountsText = Array.isArray(json.data.accounts)
-        ? json.data.accounts.join("\n")
-        : "";
+      const normalized =
+        normalizeSupplierDelivery(json) ||
+        (Array.isArray(json.data.accounts) ? json.data.accounts.join("\n") : "") ||
+        json.message ||
+        "Mua hàng thành công";
       return {
         kind: "success",
         orderCode: json.data.order_code,
-        accountsText: accountsText || json.message || "Mua hàng thành công",
+        accountsText: normalized,
       };
     }
 
@@ -810,7 +813,7 @@ export async function placeOrderAtExactSource(input: {
         const durationMs = Date.now() - startedAt;
         const responseText = await res.text();
 
-        logSourceApiCall({
+        await logSourceApiCall({
           sourceCode: "YUMIKO_SHOP",
           method: "POST",
           url,
@@ -852,28 +855,10 @@ export async function placeOrderAtExactSource(input: {
 
         if (res.ok && json?.success && json.order) {
           const accounts = Array.isArray(json.delivery?.accounts) ? json.delivery.accounts : [];
-          let deliveredText = accounts.length > 0 ? formatYumikoDelivery(accounts) : "";
-
-          if (!deliveredText) {
-            const infoParts: string[] = [];
-            if (json.order.customerEmail || inputLines.length > 0) {
-              infoParts.push(
-                `Tài khoản/Email đăng ký: ${json.order.customerEmail || inputLines.join(", ")}`
-              );
-            }
-            if (json.order.fulfillmentStatus === "invited") {
-              infoParts.push(
-                "Trạng thái: Đã gửi lời mời nâng cấp (vui lòng kiểm tra email để chấp nhận)."
-              );
-            } else if (json.order.fulfillmentStatus === "waiting_seller") {
-              infoParts.push(
-                "Trạng thái: Đã thanh toán thành công, hệ thống đang nâng cấp tài khoản cho bạn."
-              );
-            } else {
-              infoParts.push(`Trạng thái đơn: ${json.order.status || "completed"}`);
-            }
-            deliveredText = infoParts.join("\n");
-          }
+          const deliveredText =
+            (accounts.length > 0 ? formatYumikoDelivery(accounts) : "") ||
+            normalizeSupplierDelivery(json, inputLines.join(", ")) ||
+            `Trạng thái đơn: ${json.order.status || "completed"}`;
 
           return {
             success: true,
@@ -890,7 +875,7 @@ export async function placeOrderAtExactSource(input: {
         }
       } catch (err) {
         lastError = `Lỗi kết nối YUMIKO_SHOP: ${err instanceof Error ? err.message : String(err)}`;
-        logSourceApiCall({
+        await logSourceApiCall({
           sourceCode: "YUMIKO_SHOP",
           method: "POST",
           url,
@@ -1121,7 +1106,7 @@ export async function placeOrderAtExactSource(input: {
       method: "POST",
       body: altivoxBody,
     });
-    logSourceApiCall({
+    await logSourceApiCall({
       sourceCode: "ALTIVOX",
       method: "POST",
       url: "callAltivox:/internal-source/v1/orders",
@@ -1137,31 +1122,55 @@ export async function placeOrderAtExactSource(input: {
     const d = (data || {}) as Record<string, unknown>;
     const ok = status >= 200 && status < 300 && d.success === true;
     if (ok) {
-      let deliveredText = typeof d.deliveredText === "string" ? d.deliveredText : undefined;
-      // Strip only Altivox internal system warning sentences from deliveredText
-      // (preserve account/credential lines that may share the same line)
-      if (deliveredText) {
-        const warningPatterns = [
-          /s[oô]\s*d[ưu]\s*k[ếe]\t?n[oô]i\s*b[ăa]ng\s*0[^.]*(?:n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng)?/i,
-          /vui\s*l[òo]ng\s*n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng/i,
-          /n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n/i,
-          /top\s*up\s*(?:your\s+)?(?:source\s+)?(?:wallet|balance)/i,
-          /wallet\s+balance\s+is\s+0/i,
-          /insufficient\s+balance/i,
-          /v[ìi]\s+(?:s[ốo]|s[ốố])\s+d[ưu]\s+k[ếe]\t?n[oô]i/i,
-        ];
-        let cleaned = deliveredText;
-        for (const pattern of warningPatterns) {
-          cleaned = cleaned.replace(pattern, "");
+      let deliveredText = normalizeSupplierDelivery(d, input.customerEmail);
+
+      // Some Altivox products (e.g. Muse AI / async stock) return { success: true, orderCode }
+      // before deliveredText is populated. Query GET /orders/{supplierOrderCode} to fetch it!
+      const supplierOrderCode =
+        typeof d.orderCode === "string" && d.orderCode.trim()
+          ? d.orderCode.trim()
+          : typeof (d.data as Record<string, unknown> | undefined)?.orderCode === "string"
+            ? String((d.data as Record<string, unknown>).orderCode).trim()
+            : "";
+
+      if (!deliveredText && supplierOrderCode) {
+        for (let pollIdx = 1; pollIdx <= 2; pollIdx++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const pollStart = Date.now();
+          try {
+            const lookup = await callAltivox(`/orders/${encodeURIComponent(supplierOrderCode)}`, {
+              method: "GET",
+            });
+            await logSourceApiCall({
+              sourceCode: "ALTIVOX",
+              method: "GET",
+              url: `callAltivox:/internal-source/v1/orders/${supplierOrderCode}`,
+              responseStatus: lookup.status,
+              responseBody: JSON.stringify(lookup.data ?? null),
+              durationMs: Date.now() - pollStart,
+              attempt: pollIdx,
+              orderCode: input.clientOrderCode,
+              error: lookup.status >= 400 ? `HTTP ${lookup.status}` : null,
+            });
+            const extracted = normalizeSupplierDelivery(lookup.data, input.customerEmail);
+            if (extracted) {
+              deliveredText = extracted;
+              break;
+            }
+          } catch (pollErr) {
+            await logSourceApiCall({
+              sourceCode: "ALTIVOX",
+              method: "GET",
+              url: `callAltivox:/internal-source/v1/orders/${supplierOrderCode}`,
+              durationMs: Date.now() - pollStart,
+              attempt: pollIdx,
+              orderCode: input.clientOrderCode,
+              error: pollErr instanceof Error ? pollErr.message : String(pollErr),
+            });
+          }
         }
-        // Remove leftover orphaned separators / empty parentheticals
-        cleaned = cleaned
-          .replace(/[\.\;]\s*[\.\;]/g, ".")
-          .replace(/\(\s*\)/g, "")
-          .replace(/\n{3,}/g, "\n\n")
-          .trim();
-        deliveredText = cleaned || undefined;
       }
+
       return {
         success: true,
         sourceCode: "ALTIVOX",

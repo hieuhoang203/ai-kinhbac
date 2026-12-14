@@ -158,6 +158,7 @@ interface StoredPendingOrder extends PendingOrderContext {
 
 export interface FulfillmentResult {
   success: boolean;
+  inProgress?: boolean;
   orderCode?: string;
   deliveredText?: string;
   refunded?: boolean;
@@ -232,7 +233,46 @@ function getPaymentEmitter(): EventEmitter {
 export async function getFulfilledResultAsync(orderCode: number): Promise<FulfillmentResult | null> {
   const local = getPendingMap().get(orderCode)?.fulfillmentResult;
   if (local) return local;
-  return redisGetJson<FulfillmentResult>(`aishop:payment:fulfilled:${orderCode}`);
+
+  const fromRedis = await redisGetJson<FulfillmentResult>(`aishop:payment:fulfilled:${orderCode}`);
+  if (fromRedis) return fromRedis;
+
+  // L3 PostgreSQL fallback: guarantees cross-instance Serverless SSE/status always sees PAID orders
+  try {
+    const res = await dbQuery<{
+      order_code: string;
+      source_order_code: string | null;
+      fulfillment_status: string;
+      delivered_text: string | null;
+      error_message: string | null;
+    }>(
+      `SELECT order_code, source_order_code, fulfillment_status, delivered_text, error_message
+       FROM orders
+       WHERE payos_order_code = $1`,
+      [orderCode]
+    );
+    const row = res?.rows[0];
+    if (!row) return null;
+    if (row.fulfillment_status === "FULFILLED") {
+      const result: FulfillmentResult = {
+        success: true,
+        orderCode: row.source_order_code || row.order_code || `AI_KinhBAC_${orderCode}`,
+        deliveredText: row.delivered_text || undefined,
+      };
+      void redisSetJson(`aishop:payment:fulfilled:${orderCode}`, result, 3600);
+      return result;
+    }
+    if (row.fulfillment_status === "FAILED") {
+      return customerSafeFulfillment({
+        success: false,
+        message: row.error_message || "Đơn nguồn trước đó gặp lỗi",
+      });
+    }
+  } catch {
+    // non-fatal
+  }
+
+  return null;
 }
 
 export function getFulfilledResult(orderCode: number): FulfillmentResult | null {
@@ -469,6 +509,7 @@ export async function fulfillAltivoxOrderOnce(
   }
 
   // Try atomic DB claim first (prevents double-ordering even across multiple serverless instances)
+  let sourceBuyAttempted = false;
   try {
     const existingRes = await dbQuery<{
       order_code: string;
@@ -533,6 +574,7 @@ export async function fulfillAltivoxOrderOnce(
           } else {
             return {
               success: true,
+              inProgress: true,
               orderCode: row.source_order_code || `AI_KinhBAC_${orderCode}`,
               deliveredText:
                 row.delivered_text ||
@@ -542,9 +584,10 @@ export async function fulfillAltivoxOrderOnce(
         } else {
           // Another instance (webhook or status-poll) is actively placing the
           // source order for this payment. Do NOT place a duplicate — report
-          // progress so the customer sees a pending state instead of a fake error.
+          // progress so the customer keeps waiting until credentials arrive.
           return {
             success: true,
+            inProgress: true,
             orderCode: row.source_order_code || `AI_KinhBAC_${orderCode}`,
             deliveredText:
               row.delivered_text ||
@@ -559,6 +602,7 @@ export async function fulfillAltivoxOrderOnce(
       if (lockAcquired === false) {
         return {
           success: true,
+          inProgress: true,
           orderCode: `AI_KinhBAC_${orderCode}`,
           deliveredText:
             "Đơn hàng của bạn đã được ghi nhận và đang được hệ thống giao. Vui lòng kiểm tra lại trong tab Đơn hàng sau ít giây.",
@@ -577,6 +621,8 @@ export async function fulfillAltivoxOrderOnce(
       );
 
       if (claimed && claimed.rows.length > 0) {
+        // Hard guard: once claimed, NEVER allow any catch/fallback path to place a 2nd source order.
+        sourceBuyAttempted = true;
         const sourceResult = await placeOrderAtExactSource({
           productId: row.product_id,
           quantity: row.quantity,
@@ -633,14 +679,15 @@ export async function fulfillAltivoxOrderOnce(
           }
 
           // Send purchased product / delivered credentials directly to buyer's Telegram chat
-          void sendTelegramText(
+          // (ONLY order details, credentials, and thank-you note — NEVER source balances)
+          await sendTelegramText(
             buyerId,
             `ĐẶT HÀNG THÀNH CÔNG!\n\n` +
               `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
               `Mã đơn: ${sourceCode || row.order_code}\n` +
               `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-              (cleanDelivered ? `\nThông tin bàn giao:\n${cleanDelivered}\n` : "") +
-              `\nBạn có thể xem lại đơn hàng và Thẻ Bảo Hành bất cứ lúc nào trong tab Đơn hàng của Mini App!`
+              (cleanDelivered ? `\nThông tin tài khoản:\n${cleanDelivered}\n` : "") +
+              `\nCảm ơn bạn đã tin tưởng và mua hàng tại AI Kinh Bắc! Bạn có thể xem lại thông tin tài khoản và Thẻ Bảo Hành bất cứ lúc nào trong tab Đơn hàng của Mini App.`
           );
 
           await dbQuery(
@@ -754,7 +801,7 @@ export async function fulfillAltivoxOrderOnce(
 
         const stored = getPendingMap().get(orderCode);
         if (stored) stored.fulfillmentResult = result;
-        void redisSetJson(`aishop:payment:fulfilled:${orderCode}`, result, 3600);
+        await redisSetJson(`aishop:payment:fulfilled:${orderCode}`, result, 3600);
         getPaymentEmitter().emit(`paid:${orderCode}`, {
           orderCode,
           status: "PAID",
@@ -768,16 +815,35 @@ export async function fulfillAltivoxOrderOnce(
       // that would double-charge the source wallet.
       return {
         success: true,
+        inProgress: true,
         orderCode: `AI_KinhBAC_${orderCode}`,
         deliveredText:
           "Đơn hàng của bạn đã được ghi nhận và đang được hệ thống giao. Vui lòng kiểm tra lại trong tab Đơn hàng sau ít giây.",
       };
     }
   } catch (err) {
-    console.warn("DB fulfill fallback:", err instanceof Error ? err.message : err);
+    console.warn("DB fulfill error:", err instanceof Error ? err.message : err);
+    // CRITICAL ANTI-DOUBLE-BUY GUARD:
+    // If we already called the supplier OR a production DB is configured, NEVER
+    // fall through to the in-memory buyer (which could place a 2nd real purchase).
+    if (sourceBuyAttempted || process.env.DATABASE_URL) {
+      return {
+        success: true,
+        inProgress: true,
+        orderCode: `AI_KinhBAC_${orderCode}`,
+        deliveredText:
+          "Thanh toán của bạn đã được ghi nhận và đơn hàng đang được xử lý. Vui lòng kiểm tra lại trong tab Đơn hàng sau ít giây.",
+      };
+    }
   }
 
-  // In-memory fallback if DB unavailable.
+  // In-memory fallback ONLY for local dev without DATABASE_URL.
+  if (process.env.DATABASE_URL) {
+    return {
+      success: false,
+      message: `Không tìm thấy thông tin đơn chờ cho mã ${orderCode}`,
+    };
+  }
   // CRITICAL: only place a source order if we can also win the distributed
   // Redis lock — the webhook and the browser status-poll can hit this code
   // concurrently, and for non-idempotent sources (CAT_AI) a second buy is a

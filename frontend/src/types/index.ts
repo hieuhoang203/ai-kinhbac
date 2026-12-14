@@ -69,6 +69,7 @@ export interface SourceBalanceResponse {
 
 export interface SourceOrderResponse {
   success: boolean;
+  inProgress?: boolean;
   orderCode?: string;
   deliveredText?: string;
   refunded?: boolean;

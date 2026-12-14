@@ -152,6 +152,7 @@ export function MiniAppStore({
   const [paymentSession, setPaymentSession] = useState<PayOsPaymentSession | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<string>("PENDING");
   const [isCheckingPayment, setIsCheckingPayment] = useState(false);
+  const checkingPaymentRef = useRef(false);
   const [orderResult, setOrderResult] = useState<SourceOrderResponse | null>(null);
 
   // Orders history + live lookup
@@ -737,8 +738,15 @@ export function MiniAppStore({
   );
 
   const checkPaymentNow = useCallback(
-    async (session: PayOsPaymentSession, product: SourceProduct, qty: number) => {
-      setIsCheckingPayment(true);
+    async (
+      session: PayOsPaymentSession,
+      product: SourceProduct,
+      qty: number,
+      silent = false
+    ) => {
+      if (checkingPaymentRef.current) return;
+      checkingPaymentRef.current = true;
+      if (!silent) setIsCheckingPayment(true);
       try {
         const res = await fetch(
           `/api/payments/status/${session.orderCode}?token=${encodeURIComponent(session.orderToken)}`,
@@ -747,25 +755,39 @@ export function MiniAppStore({
         const data = await decodeApiResponse<PayOsStatusResponse>(res);
         if (!res.ok || !data.success) return;
 
-        setPaymentStatus(data.status);
-
         if (data.status === "PAID" && data.fulfillment) {
-          applyFulfillmentResult(data.fulfillment, session, product, qty);
+          if (data.fulfillment.inProgress) {
+            // Another instance (e.g. PayOS webhook) is actively purchasing from source —
+            // keep polling so we show the actual delivered credentials once ready!
+            setPaymentStatus("PROCESSING");
+          } else {
+            setPaymentStatus("PAID");
+            applyFulfillmentResult(data.fulfillment, session, product, qty);
+          }
         } else if (data.status === "CANCELLED" || data.status === "EXPIRED") {
+          setPaymentStatus(data.status);
           setOrderError("Giao dịch đã bị hủy hoặc hết hạn. Vui lòng tạo mã QR mới.");
         } else {
-          showToast("Chưa ghi nhận chuyển khoản, vui lòng chờ vài giây sau khi chuyển.");
+          setPaymentStatus(data.status);
+          if (!silent) {
+            showToast("Chưa ghi nhận chuyển khoản, vui lòng chờ vài giây sau khi chuyển.");
+          }
         }
       } catch {
-        showToast("Không thể kiểm tra giao dịch lúc này.");
+        if (!silent) {
+          showToast("Không thể kiểm tra giao dịch lúc này.");
+        }
       } finally {
-        setIsCheckingPayment(false);
+        checkingPaymentRef.current = false;
+        if (!silent) setIsCheckingPayment(false);
       }
     },
     [applyFulfillmentResult]
   );
 
-  // Real-time SSE listener: payOS Webhook -> Server -> pushes instantly to Mini App (ZERO polling)
+  // Dual-layer real-time payment detection:
+  // 1) SSE stream (pushes immediately when payOS Webhook hits any Vercel instance via Redis/DB)
+  // 2) Silent auto-poll every 3.5s + instant check when returning from Banking App to Telegram
   useEffect(() => {
     if (
       !paymentSession ||
@@ -778,13 +800,16 @@ export function MiniAppStore({
       return;
     }
 
+    let stopped = false;
     const es = new EventSource(`/api/payments/events/${paymentSession.orderCode}`);
     es.addEventListener("paid", (event) => {
+      if (stopped) return;
       try {
         const payload = JSON.parse((event as MessageEvent).data) as {
           fulfillment?: SourceOrderResponse;
         };
         if (payload.fulfillment) {
+          stopped = true;
           applyFulfillmentResult(payload.fulfillment, paymentSession, selectedProduct, orderQty);
         }
       } finally {
@@ -792,7 +817,26 @@ export function MiniAppStore({
       }
     });
 
+    const triggerSilentCheck = () => {
+      if (stopped) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void checkPaymentNow(paymentSession, selectedProduct, orderQty, true);
+    };
+
+    const pollInterval = setInterval(triggerSilentCheck, 3500);
+    const onResume = () => {
+      if (document.visibilityState === "visible") {
+        triggerSilentCheck();
+      }
+    };
+    window.addEventListener("focus", triggerSilentCheck);
+    document.addEventListener("visibilitychange", onResume);
+
     return () => {
+      stopped = true;
+      clearInterval(pollInterval);
+      window.removeEventListener("focus", triggerSilentCheck);
+      document.removeEventListener("visibilitychange", onResume);
       es.close();
     };
   }, [
@@ -802,6 +846,7 @@ export function MiniAppStore({
     orderResult,
     paymentStatus,
     applyFulfillmentResult,
+    checkPaymentNow,
   ]);
 
   const handleLookupOrder = async () => {
@@ -2431,30 +2476,18 @@ export function MiniAppStore({
                           {orderResult.orderCode}
                         </strong>
                       </p>
-                      {orderResult.deliveredText && (
-                        <div style={{ textAlign: "left" }}>
-                          <pre
-                            style={{
-                              whiteSpace: "pre-wrap",
-                              fontSize: 12.5,
-                              color: "var(--green-bright)",
-                              background: "#08140d",
-                              border: "1px solid var(--border-strong)",
-                              padding: 12,
-                              borderRadius: 12,
-                            }}
-                          >
-                            {orderResult.deliveredText}
-                          </pre>
-                          <button
-                            className="btn-secondary"
-                            style={{ width: "100%", marginTop: 8 }}
-                            onClick={() => copyText(orderResult.deliveredText || "")}
-                          >
-                            <Copy size={15} /> Sao chép thông tin bàn giao
-                          </button>
-                        </div>
-                      )}
+                      <div style={{ textAlign: "left" }}>
+                        <AccountCredentialsBox
+                          deliveredText={orderResult.deliveredText}
+                          customerEmail={customerEmail.trim() || undefined}
+                          paymentStatus="PAID"
+                          fulfillmentStatus="FULFILLED"
+                          onCopy={(text, label) => {
+                            navigator.clipboard?.writeText(text);
+                            showToast(label || "Đã sao chép!");
+                          }}
+                        />
+                      </div>
                     </>
                   ) : (
                     <>

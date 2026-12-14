@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest } from "@/lib/admin-auth";
 import { dbQuery } from "@/lib/db";
+import { ensureSourceApiLogsTable } from "@/lib/source-api-log";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    await ensureSourceApiLogsTable();
     const url = new URL(req.url);
     const source = (url.searchParams.get("source") || "ALL").toUpperCase();
     const limit = Math.min(Number(url.searchParams.get("limit") || 80) || 80, 200);

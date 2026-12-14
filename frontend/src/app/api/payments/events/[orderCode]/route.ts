@@ -13,51 +13,87 @@ export async function GET(
 
   const stream = new ReadableStream({
     async start(controller) {
+      let closed = false;
+
       const sendEvent = (event: string, data: unknown) => {
-        controller.enqueue(
-          encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
-        );
+        if (closed) return;
+        try {
+          controller.enqueue(
+            encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+          );
+        } catch {
+          closed = true;
+        }
       };
 
-      // If webhook already arrived (in RAM or Upstash Redis across serverless instances), push immediately
+      // If webhook already arrived (in RAM, Redis, or PostgreSQL), push immediately
       const existing = await getFulfilledResultAsync(orderCode);
       if (existing) {
         sendEvent("paid", { orderCode, status: "PAID", fulfillment: existing });
-        controller.close();
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
         return;
       }
 
       sendEvent("connected", { orderCode, status: "PENDING" });
 
-      const unsubscribe = subscribePaymentEvent(orderCode, (payload) => {
-        sendEvent("paid", payload);
-        clearInterval(heartbeat);
+      let crossInstancePoller: ReturnType<typeof setInterval> | null = null;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      let maxLifetimeTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        if (crossInstancePoller) clearInterval(crossInstancePoller);
+        if (heartbeat) clearInterval(heartbeat);
+        if (maxLifetimeTimer) clearTimeout(maxLifetimeTimer);
         unsubscribe();
         try {
           controller.close();
         } catch {
           // already closed
         }
+      };
+
+      const unsubscribe = subscribePaymentEvent(orderCode, (payload) => {
+        sendEvent("paid", payload);
+        cleanup();
       });
 
-      const heartbeat = setInterval(() => {
+      // Cross-instance Serverless bridge: poll Redis/PostgreSQL every 2.5s so webhooks
+      // handled on a different Vercel Lambda still push `paid` in real time!
+      crossInstancePoller = setInterval(async () => {
+        if (closed) return;
+        try {
+          const found = await getFulfilledResultAsync(orderCode);
+          if (found) {
+            sendEvent("paid", { orderCode, status: "PAID", fulfillment: found });
+            cleanup();
+          }
+        } catch {
+          // ignore transient poll errors
+        }
+      }, 2500);
+
+      heartbeat = setInterval(() => {
+        if (closed) return;
         try {
           controller.enqueue(encoder.encode(": ping\n\n"));
         } catch {
-          clearInterval(heartbeat);
-          unsubscribe();
+          cleanup();
         }
-      }, 25_000);
+      }, 20_000);
 
-      req.signal.addEventListener("abort", () => {
-        clearInterval(heartbeat);
-        unsubscribe();
-        try {
-          controller.close();
-        } catch {
-          // already closed
-        }
-      });
+      // Gracefully close before Vercel's 60s function timeout so EventSource auto-reconnects cleanly
+      maxLifetimeTimer = setTimeout(() => {
+        cleanup();
+      }, 50_000);
+
+      req.signal.addEventListener("abort", cleanup);
     },
   });
 
