@@ -173,11 +173,34 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
           .join(" ");
         return matchesAny(hay, ALTIVOX_ALLOWED_PATTERNS);
       })
-      .map((p) => ({
-        ...p,
-        sourceCode: "ALTIVOX" as const,
-        rawProductId: p.id,
-      }));
+      .map((p) => {
+        const hay = [
+          p.category,
+          p.categoryName,
+          p.parentCategoryName,
+          Array.isArray(p.categoryPath) ? p.categoryPath.join(" ") : "",
+          p.name,
+          p.nameRaw,
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const isGemini = /gemini/i.test(hay);
+        return {
+          ...p,
+          ...(isGemini
+            ? {
+                categoryId: "cat_gemini",
+                category: "Gemini",
+                categoryName: "Gemini",
+                parentCategoryId: null,
+                parentCategoryName: null,
+                categoryPath: ["Gemini"],
+              }
+            : {}),
+          sourceCode: "ALTIVOX" as const,
+          rawProductId: p.id,
+        };
+      });
     if (list.length > 0) await saveSourceLastGood("ALTIVOX", list);
     return list;
   } catch (err) {
