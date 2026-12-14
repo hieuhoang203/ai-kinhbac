@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { dbQuery } from "@/lib/db";
+import { formatVnTime } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -28,10 +29,7 @@ export async function GET() {
     const items = (res?.rows ?? []).map((r) => ({
       buyer: maskName(r.customer_name || r.telegram_username),
       productName: r.product_name,
-      time: new Date(r.paid_at || r.created_at).toLocaleTimeString("vi-VN", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
+      time: formatVnTime(r.paid_at || r.created_at),
     }));
 
     return NextResponse.json({ success: true, items });

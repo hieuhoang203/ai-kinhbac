@@ -271,7 +271,9 @@ interface AdminSourceLogRow {
 function formatDateTime(iso?: string | null): string {
   if (!iso) return "—";
   try {
-    return new Date(iso).toLocaleString("vi-VN");
+    return new Date(iso).toLocaleString("vi-VN", {
+      timeZone: "Asia/Ho_Chi_Minh",
+    });
   } catch {
     return iso;
   }

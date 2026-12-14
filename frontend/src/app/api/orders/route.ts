@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dbQuery } from "@/lib/db";
+import { formatVnDateTime } from "@/lib/format";
 import { computeWarrantyMetrics } from "@/lib/warranty";
 
 export const dynamic = "force-dynamic";
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest) {
               : "CHỜ THANH TOÁN",
         customerEmail: r.customer_email || undefined,
         deliveredText: r.delivered_text || undefined,
-        createdAt: new Date(purchaseDate).toLocaleString("vi-VN"),
+        createdAt: formatVnDateTime(purchaseDate),
         hasWarranty: warranty.hasWarranty,
         warrantyLabel: warranty.warrantyLabel,
         warrantyUnit: warranty.warrantyUnit,

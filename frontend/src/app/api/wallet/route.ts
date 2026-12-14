@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dbQuery } from "@/lib/db";
+import { formatVnDateTime } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -64,8 +65,8 @@ export async function GET(req: NextRequest) {
         amount: Number(w.amount),
         status: w.status,
         adminNote: w.admin_note,
-        createdAt: new Date(w.created_at).toLocaleString("vi-VN"),
-        processedAt: w.processed_at ? new Date(w.processed_at).toLocaleString("vi-VN") : null,
+        createdAt: formatVnDateTime(w.created_at),
+        processedAt: w.processed_at ? formatVnDateTime(w.processed_at) : null,
       })),
     });
   } catch (err) {

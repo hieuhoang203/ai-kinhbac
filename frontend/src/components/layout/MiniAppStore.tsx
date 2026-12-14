@@ -36,7 +36,7 @@ import {
   X,
 } from "lucide-react";
 import { useTelegram } from "@/hooks/useTelegram";
-import { formatVnd } from "@/lib/format";
+import { formatVnDate, formatVnDateTime, formatVnTime, formatVnd } from "@/lib/format";
 import { decodeApiResponse, encryptPayload } from "@/lib/payload-crypto";
 import { parseWarrantySpec } from "@/lib/warranty";
 import { BrandSplash } from "@/components/ui/BrandSplash";
@@ -714,7 +714,7 @@ export function MiniAppStore({
             totalAmount: session.amount,
             status: "ĐÃ THANH TOÁN & GIAO HÀNG",
             deliveredText: fulfillment.deliveredText,
-            createdAt: new Date().toLocaleString("vi-VN"),
+            createdAt: formatVnDateTime(new Date()),
           },
           ...prev,
         ]);
@@ -733,7 +733,7 @@ export function MiniAppStore({
             totalAmount: session.amount,
             status: "ĐANG XỬ LÝ GIAO HÀNG",
             deliveredText: undefined,
-            createdAt: new Date().toLocaleString("vi-VN"),
+            createdAt: formatVnDateTime(new Date()),
           },
           ...prev,
         ]);
@@ -2460,11 +2460,7 @@ export function MiniAppStore({
                             {typeLabel}
                           </span>
                           <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                            {new Date(n.createdAt).toLocaleTimeString("vi-VN", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}{" "}
-                            • {new Date(n.createdAt).toLocaleDateString("vi-VN")}
+                            {formatVnTime(n.createdAt)} • {formatVnDate(n.createdAt)}
                           </span>
                         </div>
 
