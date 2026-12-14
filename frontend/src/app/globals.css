@@ -1080,3 +1080,150 @@ html[data-theme="light"] .admin-sidebar-btn.active .admin-sidebar-badge {
   flex: 1;
   min-width: 0;
 }
+
+/* =========================================================
+   Responsive Layout & Button Alignment Polish
+   ========================================================= */
+.brand {
+  min-width: 0;
+}
+
+.brand > div {
+  min-width: 0;
+}
+
+.brand-subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-stat-box {
+  min-width: 0;
+  padding: 12px 14px;
+}
+
+.btn-primary {
+  padding: 0 16px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.btn-secondary {
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.15s ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--bg-card-hover);
+  border-color: var(--green-primary);
+}
+
+.btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.status-chip {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.card-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.card-header-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stat-pair-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.btn-pair-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.btn-pair-grid > button,
+.btn-pair-grid > a {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+@media (max-width: 350px) {
+  .btn-pair-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.input-action-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+.input-action-row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 44px;
+  padding: 0 14px;
+}
+
+.input-action-row > button {
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 16px;
+  white-space: nowrap;
+}
+
+@media (max-width: 350px) {
+  .input-action-row {
+    flex-direction: column;
+  }
+  .input-action-row > button {
+    width: 100%;
+  }
+}
+
+.sheet-action-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+}
+
+.sheet-action-row > .btn-secondary {
+  flex: 0 0 auto;
+  height: 46px;
+}
+
+.sheet-action-row > .btn-primary {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 46px;
+}

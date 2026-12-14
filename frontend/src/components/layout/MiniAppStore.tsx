@@ -1533,16 +1533,21 @@ export function MiniAppStore({
             {/* Live Order Lookup by Code */}
             <div className="panel-card">
               <strong style={{ fontSize: 15 }}>Tra cứu đơn hàng theo mã (Live API)</strong>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div className="input-action-row">
                 <input
                   type="text"
                   className="search-input"
-                  style={{ paddingLeft: 14, height: 44 }}
                   placeholder="Nhập mã đơn (vd: SRC-20260427-ABCD)"
                   value={lookupCode}
                   onChange={(e) => setLookupCode(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isLookingUp) {
+                      void handleLookupOrder();
+                    }
+                  }}
                 />
                 <button
+                  type="button"
                   className="btn-secondary"
                   disabled={isLookingUp}
                   onClick={handleLookupOrder}
@@ -1845,9 +1850,9 @@ export function MiniAppStore({
                 borderColor: "var(--border-strong)",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <Gift size={19} color="#00e676" />
+              <div className="card-header-row">
+                <div className="card-header-title">
+                  <Gift size={19} color="#00e676" style={{ flexShrink: 0 }} />
                   <strong style={{ fontSize: 15 }}>Mời bạn bè — Nhận ngay 5.000₫</strong>
                 </div>
                 <span className="status-chip">REFERRAL</span>
@@ -1858,13 +1863,7 @@ export function MiniAppStore({
                 Ví Điểm Thưởng!
               </p>
 
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: 10,
-                }}
-              >
+              <div className="stat-pair-grid">
                 <div className="hero-stat-box">
                   <div className="hero-stat-value">{referral?.referralCount ?? 0}</div>
                   <div className="hero-stat-label">Bạn bè đã mời</div>
@@ -1877,10 +1876,10 @@ export function MiniAppStore({
                 </div>
               </div>
 
-              <div style={{ display: "flex", gap: 8 }}>
+              <div className="btn-pair-grid">
                 <button
+                  type="button"
                   className="btn-secondary"
-                  style={{ flex: 1 }}
                   onClick={() =>
                     copyText(referral?.referralLink || "https://t.me/aikinhbac_bot?startapp")
                   }
@@ -1888,8 +1887,8 @@ export function MiniAppStore({
                   <Copy size={15} /> Sao chép link
                 </button>
                 <button
+                  type="button"
                   className="btn-primary"
-                  style={{ flex: 1, height: 44 }}
                   onClick={shareReferralLink}
                 >
                   <Share2 size={15} /> Mời qua Telegram
@@ -1899,9 +1898,9 @@ export function MiniAppStore({
 
             {/* User Bank QR & Cashout Card */}
             <div className="panel-card" style={{ gap: 14 }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <Wallet size={18} color="#4ade80" />
+              <div className="card-header-row">
+                <div className="card-header-title">
+                  <Wallet size={18} color="#4ade80" style={{ flexShrink: 0 }} />
                   <strong style={{ fontSize: 15 }}>Rút tiền thưởng về ngân hàng</strong>
                 </div>
                 <span className="status-chip">Tối thiểu 50.000₫</span>
@@ -1988,13 +1987,12 @@ export function MiniAppStore({
               </div>
 
               {/* Step 2: Withdraw Amount Form */}
-              <div style={{ display: "flex", gap: 8 }}>
+              <div className="input-action-row">
                 <input
                   type="number"
                   min={50000}
                   step={10000}
                   className="search-input"
-                  style={{ paddingLeft: 14, height: 44 }}
                   placeholder="Nhập số tiền muốn rút (từ 50.000₫)"
                   value={withdrawAmount}
                   onChange={(e) => setWithdrawAmount(e.target.value)}
@@ -2002,7 +2000,6 @@ export function MiniAppStore({
                 <button
                   type="button"
                   className="btn-secondary"
-                  style={{ flexShrink: 0 }}
                   onClick={() =>
                     setWithdrawAmount(
                       String(wallet?.rewardBalance ?? referral?.rewardBalance ?? 0)
@@ -2738,7 +2735,7 @@ export function MiniAppStore({
                   Xem lịch sử đơn hàng
                 </button>
               ) : paymentSession ? (
-                <div style={{ display: "flex", gap: 10 }}>
+                <div className="sheet-action-row">
                   {paymentSession.checkoutUrl && (
                     <a
                       href={paymentSession.checkoutUrl}
