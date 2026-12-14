@@ -14,15 +14,17 @@ const PAYOS_API_KEY = process.env.PAYOS_API_KEY || "";
 const PAYOS_CHECKSUM_KEY = process.env.PAYOS_CHECKSUM_KEY || "";
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
-// Source balance endpoints configuration
-const ALTIVOX_BASE_URL = (process.env.ALTIVOX_BASE_URL || "https://api.altivoxai.com/api/v1").replace(/\/$/, "");
-const ALTIVOX_API_KEY = process.env.ALTIVOX_API_KEY || "";
+// Source balance endpoints configuration (3 active suppliers: Altivox, CatAI, Yumiko Shop)
+const ALTIVOX_BASE_URL = (process.env.ALTIVOX_BASE_URL || "https://api.altivoxai.com/api/v1").replace(/\/+$/, "");
+const ALTIVOX_API_KEY = (process.env.ALTIVOX_API_KEY || "").trim();
 
-const CATAI_BASE_URL = (process.env.CATAI_BASE_URL || "").replace(/\/$/, "");
-const CATAI_API_KEY = process.env.CATAI_API_KEY || "";
+const CATAI_BASE_URL = (process.env.CATAI_BASE_URL || "https://cms.cataishop.shop/api/v1/telehub").replace(/\/+$/, "");
+const CATAI_API_KEY = (process.env.CATAI_API_KEY || "").trim();
 
-const MATRIX_BASE_URL = (process.env.MATRIX_BASE_URL || "").replace(/\/$/, "");
-const MATRIX_API_KEY = process.env.MATRIX_API_KEY || "";
+const YUMIKO_BASE_URL = (process.env.YUMIKO_BASE_URL || "https://canboso.com/api/v2/telegram-buyer").replace(/\/+$/, "");
+const YUMIKO_API_KEY = (process.env.YUMIKO_API_KEY || "").trim();
+
+const BALANCE_FETCH_TIMEOUT_MS = 4000;
 
 interface SourceBalanceInfo {
   sourceCode: string;
@@ -41,6 +43,7 @@ async function fetchAltivoxBalance(): Promise<SourceBalanceInfo> {
     const res = await fetch(`${ALTIVOX_BASE_URL}/internal-source/v1/balance`, {
       headers: { "X-Source-Api-Key": ALTIVOX_API_KEY, "User-Agent": "AiShop-Fulfillment/1.0" },
       cache: "no-store",
+      signal: AbortSignal.timeout(BALANCE_FETCH_TIMEOUT_MS),
     });
     const json = await res.json().catch(() => null);
     if (res.ok && json?.success && json.balance != null) {
@@ -53,17 +56,19 @@ async function fetchAltivoxBalance(): Promise<SourceBalanceInfo> {
 }
 
 async function fetchCatAiBalance(): Promise<SourceBalanceInfo> {
-  if (!CATAI_API_KEY || !CATAI_BASE_URL) {
+  if (!CATAI_API_KEY) {
     return { sourceCode: "CAT_AI", label: "CatAI", balance: null, currency: "VND", status: "no_key" };
   }
   try {
     const res = await fetch(`${CATAI_BASE_URL}/balance`, {
-      headers: { "X-API-KEY": CATAI_API_KEY, "User-Agent": "AiShop-Fulfillment/1.0" },
+      headers: { "X-API-KEY": CATAI_API_KEY, Accept: "application/json", "User-Agent": "AiShop-Fulfillment/1.0" },
       cache: "no-store",
+      signal: AbortSignal.timeout(BALANCE_FETCH_TIMEOUT_MS),
     });
     const json = await res.json().catch(() => null);
-    if (res.ok && json?.success && json.balance != null) {
-      return { sourceCode: "CAT_AI", label: "CatAI", balance: Number(json.balance), currency: json.currency || "VND", status: "ok" };
+    const bal = json?.balance ?? json?.data?.balance;
+    if (res.ok && json?.success && bal != null) {
+      return { sourceCode: "CAT_AI", label: "CatAI", balance: Number(bal), currency: json.currency || json?.data?.currency || "VND", status: "ok" };
     }
     return { sourceCode: "CAT_AI", label: "CatAI", balance: null, currency: "VND", status: "error", errorMessage: json?.message || `HTTP ${res.status}` };
   } catch (err) {
@@ -71,36 +76,37 @@ async function fetchCatAiBalance(): Promise<SourceBalanceInfo> {
   }
 }
 
-async function fetchMatrixBalance(): Promise<SourceBalanceInfo> {
-  if (!MATRIX_API_KEY || !MATRIX_BASE_URL) {
-    return { sourceCode: "MATRIX_DIGITAL", label: "Matrix Digital", balance: null, currency: "VND", status: "no_key" };
+async function fetchYumikoBalance(): Promise<SourceBalanceInfo> {
+  if (!YUMIKO_API_KEY) {
+    return { sourceCode: "YUMIKO_SHOP", label: "Yumiko Shop", balance: null, currency: "VND", status: "no_key" };
   }
   try {
-    const res = await fetch(`${MATRIX_BASE_URL}/balance`, {
-      headers: { Authorization: `Bearer ${MATRIX_API_KEY}`, "User-Agent": "AiShop-Fulfillment/1.0" },
+    const res = await fetch(`${YUMIKO_BASE_URL}/balance?key=${encodeURIComponent(YUMIKO_API_KEY)}`, {
+      headers: { Accept: "application/json", "User-Agent": "AiShop-Fulfillment/1.0" },
       cache: "no-store",
+      signal: AbortSignal.timeout(BALANCE_FETCH_TIMEOUT_MS),
     });
     const json = await res.json().catch(() => null);
     if (res.ok && json?.success && json.balance != null) {
-      return { sourceCode: "MATRIX_DIGITAL", label: "Matrix Digital", balance: Number(json.balance), currency: json.currency || "VND", status: "ok" };
+      return { sourceCode: "YUMIKO_SHOP", label: "Yumiko Shop", balance: Number(json.balance), currency: json.currency || "VND", status: "ok" };
     }
-    return { sourceCode: "MATRIX_DIGITAL", label: "Matrix Digital", balance: null, currency: "VND", status: "error", errorMessage: json?.message || `HTTP ${res.status}` };
+    return { sourceCode: "YUMIKO_SHOP", label: "Yumiko Shop", balance: null, currency: "VND", status: "error", errorMessage: json?.message || `HTTP ${res.status}` };
   } catch (err) {
-    return { sourceCode: "MATRIX_DIGITAL", label: "Matrix Digital", balance: null, currency: "VND", status: "error", errorMessage: err instanceof Error ? err.message : String(err) };
+    return { sourceCode: "YUMIKO_SHOP", label: "Yumiko Shop", balance: null, currency: "VND", status: "error", errorMessage: err instanceof Error ? err.message : String(err) };
   }
 }
 
 export async function fetchAllSourceBalances(): Promise<SourceBalanceInfo[]> {
-  const [altivox, catai, matrix] = await Promise.allSettled([
+  const [altivox, catai, yumiko] = await Promise.allSettled([
     fetchAltivoxBalance(),
     fetchCatAiBalance(),
-    fetchMatrixBalance(),
+    fetchYumikoBalance(),
   ]);
 
   const results: SourceBalanceInfo[] = [];
   if (altivox.status === "fulfilled") results.push(altivox.value);
   if (catai.status === "fulfilled") results.push(catai.value);
-  if (matrix.status === "fulfilled") results.push(matrix.value);
+  if (yumiko.status === "fulfilled") results.push(yumiko.value);
   return results;
 }
 
@@ -685,33 +691,43 @@ export async function fulfillAltivoxOrderOnce(
           }
         }
 
-        // Fetch all source wallet balances and notify admin — truly non-blocking
-        // so the payOS webhook responds fast and never triggers webhook retries.
-        void (async () => {
+        // Fetch all 3 active source wallet balances (with 4s timeout each) and notify Admin
+        // so serverless functions never terminate before Telegram notification is delivered.
+        try {
           const balances = await fetchAllSourceBalances();
           const balanceSummary = formatBalanceSummary(balances);
-          void notifyAdmins(
-            `✅ ĐƠN THÀNH CÔNG — ${row.quantity}x ${row.product_name}\n` +
-              `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})\n` +
-              `Mã đơn: ${row.order_code}\n` +
-              `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-              `Nguồn: ${sourceResult.sourceCode || "N/A"}` +
-              balanceSummary
-          );
-        })().catch(() => {
-          // balance check must never break fulfillment
-        });
+          const customerLine = `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})`;
 
-        // If customer already PAID via payOS but upstream source failed, alert Admin immediately!
-        if (!ok) {
-          void notifyAdmins(
-            `CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${sourceResult.sourceCode}!\n` +
-              `Mã đơn: ${row.order_code} (payOS #${orderCode})\n` +
-              `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
-              `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})\n` +
-              `Số tiền khách đã chuyển: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-              `Lỗi từ nguồn: ${errMsg || "Không rõ"}`
-          );
+          if (ok) {
+            const accountBlock = [
+              delivered ? `\n🔑 Thông tin tài khoản bàn giao:\n${delivered}` : "",
+              row.customer_email ? `\n📧 TK khách gửi nâng cấp:\n${row.customer_email}` : "",
+            ]
+              .filter(Boolean)
+              .join("");
+
+            await notifyAdmins(
+              `✅ ĐƠN THÀNH CÔNG — ${row.quantity}x ${row.product_name}\n` +
+                `${customerLine}\n` +
+                `Mã đơn: ${row.order_code}\n` +
+                `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+                `Nguồn: ${sourceResult.sourceCode || "N/A"}` +
+                accountBlock +
+                balanceSummary
+            );
+          } else {
+            await notifyAdmins(
+              `🚨 CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${sourceResult.sourceCode}!\n` +
+                `Mã đơn: ${row.order_code} (payOS #${orderCode})\n` +
+                `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
+                `${customerLine}\n` +
+                `Số tiền khách đã chuyển: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+                `Lỗi từ nguồn: ${errMsg || "Không rõ"}` +
+                balanceSummary
+            );
+          }
+        } catch {
+          // balance/admin notification must never break fulfillment
         }
 
         // Auto-sync paid order into monthly Google Sheet tab (non-blocking)
