@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest } from "@/lib/admin-auth";
 import { dbQuery } from "@/lib/db";
-import { sendTelegramText } from "@/lib/telegram-notify";
+import { escapeTelegramHtml, sendTelegramText } from "@/lib/telegram-notify";
 import { ensureWebUserSchema } from "@/lib/web-auth";
 
 export const dynamic = "force-dynamic";
@@ -152,19 +152,23 @@ export async function PATCH(req: NextRequest) {
       if (teleUserId > 0) {
         void sendTelegramText(
           teleUserId,
-          `Yêu cầu rút tiền #${row.request_code} (${amount.toLocaleString("vi-VN")}đ) đã bị từ chối.\n` +
-            (note ? `Lý do: ${note}\n` : "") +
-            `Hệ thống đã tự động hoàn lại ${amount.toLocaleString("vi-VN")}đ về Ví Điểm Thưởng của bạn.`
+          `⚠️ <b>YÊU CẦU RÚT TIỀN BỊ TỪ CHỐI</b>\n\n` +
+            `🧾 <b>Mã lệnh:</b> <code>#${escapeTelegramHtml(row.request_code)}</code>\n` +
+            `💰 <b>Số tiền:</b> <b>${amount.toLocaleString("vi-VN")}đ</b>\n` +
+            (note ? `📝 <b>Lý do:</b> ${escapeTelegramHtml(note)}\n` : "") +
+            `\n♻️ <i>Hệ thống đã tự động hoàn lại <b>${amount.toLocaleString("vi-VN")}đ</b> về Ví Điểm Thưởng của bạn.</i>`,
+          { parseMode: "HTML" }
         );
       }
     } else if (teleUserId > 0) {
       void sendTelegramText(
         teleUserId,
-        `CHUYỂN KHOẢN THÀNH CÔNG!\n\n` +
-          `Mã lệnh rút: #${row.request_code}\n` +
-          `Số tiền: ${amount.toLocaleString("vi-VN")}đ\n` +
-          (note ? `Ghi chú: ${note}\n` : "") +
-          `Tiền đã được chuyển về mã QR ngân hàng bạn cung cấp. Cảm ơn bạn đã giới thiệu bạn bè cho AI Kinh Bắc!`
+        `💸 <b>CHUYỂN KHOẢN THÀNH CÔNG!</b>\n\n` +
+          `🧾 <b>Mã lệnh rút:</b> <code>#${escapeTelegramHtml(row.request_code)}</code>\n` +
+          `💰 <b>Số tiền:</b> <b>${amount.toLocaleString("vi-VN")}đ</b>\n` +
+          (note ? `📝 <b>Ghi chú:</b> ${escapeTelegramHtml(note)}\n` : "") +
+          `\n🎉 <i>Tiền đã được chuyển về mã QR ngân hàng của bạn. Cảm ơn bạn đã giới thiệu bạn bè cho AI Kinh Bắc!</i>`,
+        { parseMode: "HTML" }
       );
     }
 

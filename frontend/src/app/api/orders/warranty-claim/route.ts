@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dbQuery } from "@/lib/db";
-import { notifyAdmins } from "@/lib/telegram-notify";
+import { escapeTelegramHtml, notifyAdmins } from "@/lib/telegram-notify";
 import { parseWarrantySpec } from "@/lib/warranty";
 
 export async function POST(req: NextRequest) {
@@ -90,12 +90,13 @@ export async function POST(req: NextRequest) {
         : "Khách hàng";
 
     void notifyAdmins(
-      `YÊU CẦU BẢO HÀNH MỚI!\n` +
-        `Mã đơn: ${orderCode}\n` +
-        `Sản phẩm: ${body.productName || "—"}\n` +
-        `Khách: ${body.customerName || "—"} (${teleTag})\n` +
-        `Tele ID: ${body.telegramUserId || "—"}\n` +
-        `Lý do lỗi: ${reason}`
+      `🛡️ <b>YÊU CẦU BẢO HÀNH MỚI!</b>\n\n` +
+        `🧾 <b>Mã đơn:</b> <code>${escapeTelegramHtml(orderCode)}</code>\n` +
+        `📦 <b>Sản phẩm:</b> ${escapeTelegramHtml(body.productName || "—")}\n` +
+        `👤 <b>Khách:</b> ${escapeTelegramHtml(body.customerName || "—")} (${escapeTelegramHtml(teleTag)})\n` +
+        `🆔 <b>Tele ID:</b> <code>${escapeTelegramHtml(body.telegramUserId || "—")}</code>\n\n` +
+        `⚠️ <b>Mô tả lỗi:</b>\n<blockquote>${escapeTelegramHtml(reason)}</blockquote>`,
+      { parseMode: "HTML", disableWebPagePreview: true }
     );
 
     return NextResponse.json({

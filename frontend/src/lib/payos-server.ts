@@ -4,7 +4,7 @@ import { dbQuery } from "@/lib/db";
 import { appendOrderToGoogleSheet } from "@/lib/google-sheets-sync";
 import { isRedisConfigured, redisGetJson, redisSetJson, redisSetNx } from "@/lib/redis";
 import { placeOrderAtExactSource } from "@/lib/sources";
-import { notifyAdmins, sendTelegramText } from "@/lib/telegram-notify";
+import { escapeTelegramHtml, notifyAdmins, sendTelegramText } from "@/lib/telegram-notify";
 import { getSheetMonthLabel, parseWarrantySpec } from "@/lib/warranty";
 import { ensureWebUserSchema } from "@/lib/web-auth";
 
@@ -167,12 +167,13 @@ export async function notifyAdminInsufficientBalancePreOrder(params: {
       : "Khách vãng lai";
 
   await notifyAdmins(
-    `🚨 CHẶN TẠO QR DO VÍ ALTIVOX KHÔNG ĐỦ TIỀN!\n` +
-      `Sản phẩm: ${params.quantity}x ${params.productName}\n` +
-      `Khách đang mua: ${params.customerName || "—"} (${customerTag})\n` +
-      `Giá vốn cần có: ${params.totalCost.toLocaleString("vi-VN")}đ\n` +
-      `Số dư Altivox hiện tại: ${params.currentBalance.toLocaleString("vi-VN")}đ\n` +
-      `👉 Cần nạp thêm tối thiểu: ${shortfall.toLocaleString("vi-VN")}đ`
+    `🚨 <b>CHẶN TẠO QR — VÍ ALTIVOX KHÔNG ĐỦ TIỀN!</b>\n\n` +
+      `📦 <b>Sản phẩm:</b> ${params.quantity}x ${escapeTelegramHtml(params.productName)}\n` +
+      `👤 <b>Khách đang mua:</b> ${escapeTelegramHtml(params.customerName || "—")} (${escapeTelegramHtml(customerTag)})\n` +
+      `💵 <b>Giá vốn cần có:</b> <b>${params.totalCost.toLocaleString("vi-VN")}đ</b>\n` +
+      `💳 <b>Số dư Altivox:</b> <b>${params.currentBalance.toLocaleString("vi-VN")}đ</b>\n` +
+      `⚡ <b>Cần nạp tối thiểu:</b> <code>${shortfall.toLocaleString("vi-VN")}đ</code>`,
+    { parseMode: "HTML", disableWebPagePreview: true }
   );
 }
 
@@ -874,12 +875,15 @@ export async function fulfillAltivoxOrderOnce(
           postTasks.push(
             sendTelegramText(
               buyerId,
-              `🎉 ĐẶT HÀNG THÀNH CÔNG!\n\n` +
-                `📦 Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
-                `🧾 Mã đơn: ${sourceCode || row.order_code}\n` +
-                `💰 Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-                (cleanDelivered ? `\n🔑 Thông tin tài khoản:\n${cleanDelivered}\n` : "") +
-                `\n💚 Cảm ơn bạn đã tin tưởng AI Kinh Bắc!`
+              `🎉 <b>ĐẶT HÀNG THÀNH CÔNG!</b>\n\n` +
+                `📦 <b>Sản phẩm:</b> ${row.quantity}x ${escapeTelegramHtml(row.product_name)}\n` +
+                `🧾 <b>Mã đơn:</b> <code>${escapeTelegramHtml(sourceCode || row.order_code)}</code>\n` +
+                `💰 <b>Số tiền:</b> <b>${Number(row.total_amount).toLocaleString("vi-VN")}đ</b>\n` +
+                (cleanDelivered
+                  ? `\n🔑 <b>Thông tin tài khoản:</b>\n<blockquote><code>${escapeTelegramHtml(cleanDelivered)}</code></blockquote>\n`
+                  : "") +
+                `\n💚 <i>Cảm ơn bạn đã tin tưởng AI Kinh Bắc!</i>`,
+              { parseMode: "HTML", disableWebPagePreview: true }
             )
           );
 
@@ -926,7 +930,10 @@ export async function fulfillAltivoxOrderOnce(
                   );
                   await sendTelegramText(
                     referrerId,
-                    `Chúc mừng! Bạn bè bạn giới thiệu vừa mua đơn hàng từ 50.000đ thành công.\nBạn vừa được cộng +5.000đ vào Ví Điểm Thưởng AI Kinh Bắc!`
+                    `🎁 <b>CHÚC MỪNG BẠN NHẬN THƯỞNG!</b>\n\n` +
+                      `🎉 Bạn bè bạn giới thiệu vừa mua đơn hàng từ <b>50.000đ</b> thành công.\n` +
+                      `💰 Bạn vừa được cộng <b>+5.000đ</b> vào <b>Ví Điểm Thưởng AI Kinh Bắc</b>!`,
+                    { parseMode: "HTML" }
                   );
                 }
               }
@@ -938,11 +945,12 @@ export async function fulfillAltivoxOrderOnce(
           postTasks.push(
             sendTelegramText(
               buyerId,
-              `✅ ĐÃ NHẬN THANH TOÁN!\n\n` +
-                `📦 Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
-                `🧾 Mã đơn: ${row.order_code}\n` +
-                `💰 Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n\n` +
-                `⏳ Đơn hàng của bạn đang được hệ thống xử lý và sẽ tự động gửi thông tin tài khoản về đây trong ít phút. Cảm ơn bạn đã chờ đợi!`
+              `✅ <b>ĐÃ NHẬN THANH TOÁN!</b>\n\n` +
+                `📦 <b>Sản phẩm:</b> ${row.quantity}x ${escapeTelegramHtml(row.product_name)}\n` +
+                `🧾 <b>Mã đơn:</b> <code>${escapeTelegramHtml(row.order_code)}</code>\n` +
+                `💰 <b>Số tiền:</b> <b>${Number(row.total_amount).toLocaleString("vi-VN")}đ</b>\n\n` +
+                `⏳ <i>Đơn hàng của bạn đang được hệ thống xử lý và sẽ tự động gửi thông tin tài khoản về đây trong ít phút!</i>`,
+              { parseMode: "HTML", disableWebPagePreview: true }
             )
           );
         }
@@ -961,20 +969,25 @@ export async function fulfillAltivoxOrderOnce(
 
             if (ok) {
               const accountBlock = [
-                delivered ? `\n🔑 Thông tin tài khoản bàn giao:\n${delivered}` : "",
-                row.customer_email ? `\n📧 TK khách gửi nâng cấp:\n${row.customer_email}` : "",
+                delivered
+                  ? `\n\n🔑 <b>Tài khoản bàn giao:</b>\n<blockquote><code>${escapeTelegramHtml(delivered)}</code></blockquote>`
+                  : "",
+                row.customer_email
+                  ? `\n📧 <b>TK khách gửi nâng cấp:</b> <code>${escapeTelegramHtml(row.customer_email)}</code>`
+                  : "",
               ]
                 .filter(Boolean)
                 .join("");
 
               await notifyAdmins(
-                `✅ ĐƠN THÀNH CÔNG — ${row.quantity}x ${row.product_name}\n` +
-                  `${customerLine}\n` +
-                  `Mã đơn: ${row.order_code}\n` +
-                  `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-                  `Nguồn: ${sourceResult.sourceCode || "ALTIVOX"}` +
+                `✅ <b>ĐƠN THÀNH CÔNG</b> — <b>${row.quantity}x ${escapeTelegramHtml(row.product_name)}</b>\n\n` +
+                  `👤 ${escapeTelegramHtml(customerLine)}\n` +
+                  `🧾 <b>Mã đơn:</b> <code>${escapeTelegramHtml(row.order_code)}</code>\n` +
+                  `💰 <b>Số tiền:</b> <b>${Number(row.total_amount).toLocaleString("vi-VN")}đ</b>\n` +
+                  `⚡ <b>Nguồn:</b> ${escapeTelegramHtml(sourceResult.sourceCode || "ALTIVOX")}` +
                   accountBlock +
-                  balanceSummary
+                  escapeTelegramHtml(balanceSummary),
+                { parseMode: "HTML", disableWebPagePreview: true }
               );
             } else {
               const totalCostVnd = Number(row.cost_unit_price || 0) * Number(row.quantity || 1);
@@ -985,17 +998,18 @@ export async function fulfillAltivoxOrderOnce(
                   : 0;
 
               await notifyAdmins(
-                `🚨 CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${sourceResult.sourceCode}!\n` +
-                  `Mã đơn: ${row.order_code} (#${orderCode})\n` +
-                  `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
-                  `${customerLine}\n` +
-                  `Khách đã chuyển: ${Number(row.total_amount).toLocaleString("vi-VN")}đ • Giá vốn: ${totalCostVnd.toLocaleString("vi-VN")}đ\n` +
+                `🚨 <b>CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${escapeTelegramHtml(sourceResult.sourceCode)}!</b>\n\n` +
+                  `🧾 <b>Mã đơn:</b> <code>${escapeTelegramHtml(row.order_code)}</code> (#${orderCode})\n` +
+                  `📦 <b>Sản phẩm:</b> ${row.quantity}x ${escapeTelegramHtml(row.product_name)}\n` +
+                  `👤 ${escapeTelegramHtml(customerLine)}\n` +
+                  `💰 <b>Khách đã chuyển:</b> <b>${Number(row.total_amount).toLocaleString("vi-VN")}đ</b> • <b>Vốn:</b> ${totalCostVnd.toLocaleString("vi-VN")}đ\n` +
                   (shortfall > 0
-                    ? `👉 Cần nạp thêm tối thiểu: ${shortfall.toLocaleString("vi-VN")}đ\n`
+                    ? `⚡ <b>Cần nạp thêm tối thiểu:</b> <code>${shortfall.toLocaleString("vi-VN")}đ</code>\n`
                     : "") +
-                  `Lỗi từ nguồn: ${errMsg || "Không rõ"}` +
-                  balanceSummary +
-                  `\n💡 Sau khi nạp tiền vào Altivox, vào Admin → Lịch sử đơn hàng bấm "Mua lại & Giao cho khách" (hoặc chờ Auto-Retry).`
+                  `❌ <b>Lỗi từ nguồn:</b> <i>${escapeTelegramHtml(errMsg || "Không rõ")}</i>` +
+                  escapeTelegramHtml(balanceSummary) +
+                  `\n💡 <i>Nạp tiền vào Altivox rồi bấm "Mua lại & Giao cho khách" trên Admin (hoặc chờ Auto-Retry).</i>`,
+                { parseMode: "HTML", disableWebPagePreview: true }
               );
             }
           })()
@@ -1642,12 +1656,15 @@ export async function retryFailedOrderFulfillment(
     postTasks.push(
       sendTelegramText(
         exactBuyerId,
-        `🎉 ĐẶT HÀNG THÀNH CÔNG!\n\n` +
-          `📦 Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
-          `🧾 Mã đơn: ${sourceCode || row.order_code}\n` +
-          `💰 Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
-          (cleanDelivered ? `\n🔑 Thông tin tài khoản:\n${cleanDelivered}\n` : "") +
-          `\n💚 Cảm ơn bạn đã tin tưởng AI Kinh Bắc!`
+        `🎉 <b>ĐẶT HÀNG THÀNH CÔNG!</b>\n\n` +
+          `📦 <b>Sản phẩm:</b> ${row.quantity}x ${escapeTelegramHtml(row.product_name)}\n` +
+          `🧾 <b>Mã đơn:</b> <code>${escapeTelegramHtml(sourceCode || row.order_code)}</code>\n` +
+          `💰 <b>Số tiền:</b> <b>${Number(row.total_amount).toLocaleString("vi-VN")}đ</b>\n` +
+          (cleanDelivered
+            ? `\n🔑 <b>Thông tin tài khoản:</b>\n<blockquote><code>${escapeTelegramHtml(cleanDelivered)}</code></blockquote>\n`
+            : "") +
+          `\n💚 <i>Cảm ơn bạn đã tin tưởng AI Kinh Bắc!</i>`,
+        { parseMode: "HTML", disableWebPagePreview: true }
       ).then((sent) => {
         buyerNotified = sent;
       })
@@ -1696,7 +1713,10 @@ export async function retryFailedOrderFulfillment(
             );
             await sendTelegramText(
               referrerId,
-              `🎉 Chúc mừng! Bạn bè bạn giới thiệu vừa mua đơn hàng từ 50.000đ thành công.\nBạn vừa được cộng +5.000đ vào Ví Điểm Thưởng AI Kinh Bắc!`
+              `🎁 <b>CHÚC MỪNG BẠN NHẬN THƯỞNG!</b>\n\n` +
+                `🎉 Bạn bè bạn giới thiệu vừa mua đơn hàng từ <b>50.000đ</b> thành công.\n` +
+                `💰 Bạn vừa được cộng <b>+5.000đ</b> vào <b>Ví Điểm Thưởng AI Kinh Bắc</b>!`,
+              { parseMode: "HTML" }
             );
           }
         }
@@ -1715,12 +1735,15 @@ export async function retryFailedOrderFulfillment(
       const customerLine = `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})`;
       const triggerLabel = trigger === "auto" ? "Auto-Retry" : "Admin Retry";
       await notifyAdmins(
-        `✅ GIAO LẠI ĐƠN THÀNH CÔNG (${triggerLabel}) — ${row.quantity}x ${row.product_name}\n` +
-          `${customerLine}\n` +
-          `Mã đơn: ${row.order_code}\n` +
-          `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ` +
-          (delivered ? `\n🔑 Thông tin tài khoản đã giao cho đúng khách:\n${delivered}` : "") +
-          balanceSummary
+        `🚀 <b>GIAO LẠI ĐƠN THÀNH CÔNG (${triggerLabel})</b> — <b>${row.quantity}x ${escapeTelegramHtml(row.product_name)}</b>\n\n` +
+          `👤 ${escapeTelegramHtml(customerLine)}\n` +
+          `🧾 <b>Mã đơn:</b> <code>${escapeTelegramHtml(row.order_code)}</code>\n` +
+          `💰 <b>Số tiền:</b> <b>${Number(row.total_amount).toLocaleString("vi-VN")}đ</b>` +
+          (delivered
+            ? `\n\n🔑 <b>Tài khoản đã giao đúng khách:</b>\n<blockquote><code>${escapeTelegramHtml(delivered)}</code></blockquote>`
+            : "") +
+          escapeTelegramHtml(balanceSummary),
+        { parseMode: "HTML", disableWebPagePreview: true }
       );
     })()
   );

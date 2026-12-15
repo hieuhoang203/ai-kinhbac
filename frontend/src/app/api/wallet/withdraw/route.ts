@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dbQuery } from "@/lib/db";
-import { notifyAdmins } from "@/lib/telegram-notify";
+import { escapeTelegramHtml, notifyAdmins } from "@/lib/telegram-notify";
 import { ensureWebUserSchema, getWebSessionUser } from "@/lib/web-auth";
 
 const MIN_WITHDRAW_VND = 50_000;
@@ -94,13 +94,14 @@ export async function POST(req: NextRequest) {
 
       const teleTag = username ? `@${username}` : `ID ${userId}`;
       void notifyAdmins(
-        `YÊU CẦU RÚT TIỀN MỚI!\n` +
-          `Mã lệnh: ${requestCode}\n` +
-          `Số tiền rút: ${amount.toLocaleString("vi-VN")}đ\n` +
-          `Khách: ${customerName} (${teleTag})\n` +
-          `Tele ID: ${userId}\n` +
-          `Số dư còn lại sau trừ: ${Number(deducted.rows[0].reward_balance).toLocaleString("vi-VN")}đ\n\n` +
-          `Vào trang Web Admin -> tab Rút tiền & QR để quét mã và duyệt!`
+        `💸 <b>YÊU CẦU RÚT TIỀN MỚI!</b>\n\n` +
+          `🧾 <b>Mã lệnh:</b> <code>${escapeTelegramHtml(requestCode)}</code>\n` +
+          `💰 <b>Số tiền rút:</b> <b>${amount.toLocaleString("vi-VN")}đ</b>\n` +
+          `👤 <b>Khách:</b> ${escapeTelegramHtml(customerName)} (${escapeTelegramHtml(teleTag)})\n` +
+          `🆔 <b>Tele ID:</b> <code>${userId}</code>\n` +
+          `💳 <b>Số dư còn lại:</b> ${Number(deducted.rows[0].reward_balance).toLocaleString("vi-VN")}đ\n\n` +
+          `👉 <i>Vào Admin → tab Rút tiền & QR để quét mã và duyệt!</i>`,
+        { parseMode: "HTML" }
       );
 
       return NextResponse.json(
@@ -186,12 +187,13 @@ export async function POST(req: NextRequest) {
     );
 
     void notifyAdmins(
-      `💸 YÊU CẦU RÚT TIỀN MỚI (KHÁCH WEB)!\n` +
-        `Mã lệnh: ${requestCode}\n` +
-        `Số tiền rút: ${amount.toLocaleString("vi-VN")}đ\n` +
-        `Khách Web: ${customerName} (${wu.email})\n` +
-        `Số dư còn lại sau trừ: ${Number(deducted.rows[0].reward_balance).toLocaleString("vi-VN")}đ\n\n` +
-        `Vào trang Web Admin -> tab Rút tiền & QR để quét mã và duyệt!`
+      `💸 <b>YÊU CẦU RÚT TIỀN MỚI (KHÁCH WEB)!</b>\n\n` +
+        `🧾 <b>Mã lệnh:</b> <code>${escapeTelegramHtml(requestCode)}</code>\n` +
+        `💰 <b>Số tiền rút:</b> <b>${amount.toLocaleString("vi-VN")}đ</b>\n` +
+        `👤 <b>Khách Web:</b> ${escapeTelegramHtml(customerName)} (${escapeTelegramHtml(wu.email)})\n` +
+        `💳 <b>Số dư còn lại:</b> ${Number(deducted.rows[0].reward_balance).toLocaleString("vi-VN")}đ\n\n` +
+        `👉 <i>Vào Admin → tab Rút tiền & QR để quét mã và duyệt!</i>`,
+      { parseMode: "HTML" }
     );
 
     return NextResponse.json(
