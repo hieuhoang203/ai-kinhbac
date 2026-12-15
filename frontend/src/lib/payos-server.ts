@@ -6,6 +6,7 @@ import { isRedisConfigured, redisGetJson, redisSetJson, redisSetNx } from "@/lib
 import { placeOrderAtExactSource } from "@/lib/sources";
 import { notifyAdmins, sendTelegramText } from "@/lib/telegram-notify";
 import { getSheetMonthLabel, parseWarrantySpec } from "@/lib/warranty";
+import { ensureWebUserSchema } from "@/lib/web-auth";
 
 const SEPAY_BANK_CODE = (process.env.SEPAY_BANK_CODE || "MB").trim();
 const SEPAY_ACCOUNT_NUMBER = (process.env.SEPAY_ACCOUNT_NUMBER || "").trim();
@@ -244,6 +245,8 @@ export interface PendingOrderContext {
   sellingUnitPrice: number;
   amount: number;
   customerEmail?: string;
+  buyerEmail?: string;
+  webUserId?: number;
   telegramUserId?: number;
   telegramUsername?: string;
   customerFullName?: string;
@@ -439,6 +442,8 @@ export async function createPayOsPayment(input: {
   durationType?: string | null;
   warrantyDays?: number;
   customerEmail?: string;
+  buyerEmail?: string;
+  webUserId?: number;
   telegramUserId?: number;
   telegramUsername?: string;
   customerFullName?: string;
@@ -489,6 +494,9 @@ export async function createPayOsPayment(input: {
   const initialWarrantyStatus = warrantySpec.hasWarranty ? "ACTIVE" : "NONE";
   const sheetMonth = getSheetMonthLabel(new Date());
   try {
+    if (input.webUserId || input.buyerEmail) {
+      await ensureWebUserSchema();
+    }
     if (input.telegramUserId) {
       await dbQuery(
         `INSERT INTO customers (telegram_user_id, telegram_username, full_name, last_seen_at)
@@ -501,36 +509,72 @@ export async function createPayOsPayment(input: {
       );
     }
 
-    await dbQuery(
-      `INSERT INTO orders (
-        order_code, payos_order_code, telegram_user_id, telegram_username, customer_name,
-        product_id, product_name, quantity, cost_unit_price, selling_unit_price,
-        total_cost, total_amount, profit_amount, customer_email,
-        warranty_policy, warranty_days, warranty_status, sheet_month,
-        payment_status, fulfillment_status
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'PENDING','PENDING')
-      ON CONFLICT (payos_order_code) DO NOTHING`,
-      [
-        `AI_KinhBAC_${orderCode}`,
-        orderCode,
-        input.telegramUserId || null,
-        input.telegramUsername || null,
-        input.customerFullName || null,
-        input.productId,
-        input.productName,
-        input.quantity,
-        input.costUnitPrice,
-        input.sellingUnitPrice,
-        totalCost,
-        input.amount,
-        profitAmount,
-        input.customerEmail || null,
-        input.warrantyPolicy || warrantySpec.code,
-        warrantyDays,
-        initialWarrantyStatus,
-        sheetMonth,
-      ]
-    );
+    if (input.webUserId || input.buyerEmail) {
+      await dbQuery(
+        `INSERT INTO orders (
+          order_code, payos_order_code, telegram_user_id, telegram_username, customer_name,
+          web_user_id, buyer_email,
+          product_id, product_name, quantity, cost_unit_price, selling_unit_price,
+          total_cost, total_amount, profit_amount, customer_email,
+          warranty_policy, warranty_days, warranty_status, sheet_month,
+          payment_status, fulfillment_status
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,'PENDING','PENDING')
+        ON CONFLICT (payos_order_code) DO NOTHING`,
+        [
+          `AI_KinhBAC_${orderCode}`,
+          orderCode,
+          input.telegramUserId || null,
+          input.telegramUsername || null,
+          input.customerFullName || input.buyerEmail || null,
+          input.webUserId || null,
+          input.buyerEmail ? input.buyerEmail.trim().toLowerCase() : null,
+          input.productId,
+          input.productName,
+          input.quantity,
+          input.costUnitPrice,
+          input.sellingUnitPrice,
+          totalCost,
+          input.amount,
+          profitAmount,
+          input.customerEmail || null,
+          input.warrantyPolicy || warrantySpec.code,
+          warrantyDays,
+          initialWarrantyStatus,
+          sheetMonth,
+        ]
+      );
+    } else {
+      await dbQuery(
+        `INSERT INTO orders (
+          order_code, payos_order_code, telegram_user_id, telegram_username, customer_name,
+          product_id, product_name, quantity, cost_unit_price, selling_unit_price,
+          total_cost, total_amount, profit_amount, customer_email,
+          warranty_policy, warranty_days, warranty_status, sheet_month,
+          payment_status, fulfillment_status
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'PENDING','PENDING')
+        ON CONFLICT (payos_order_code) DO NOTHING`,
+        [
+          `AI_KinhBAC_${orderCode}`,
+          orderCode,
+          input.telegramUserId || null,
+          input.telegramUsername || null,
+          input.customerFullName || null,
+          input.productId,
+          input.productName,
+          input.quantity,
+          input.costUnitPrice,
+          input.sellingUnitPrice,
+          totalCost,
+          input.amount,
+          profitAmount,
+          input.customerEmail || null,
+          input.warrantyPolicy || warrantySpec.code,
+          warrantyDays,
+          initialWarrantyStatus,
+          sheetMonth,
+        ]
+      );
+    }
 
     await dbQuery(
       `INSERT INTO payment_transactions (

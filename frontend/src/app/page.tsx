@@ -1,4 +1,4 @@
-import { MiniAppStore } from "@/components/layout/MiniAppStore";
+import { StorefrontSwitch } from "@/components/layout/StorefrontSwitch";
 import { getPricedCatalogCached } from "@/lib/catalog-cache";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ export default async function HomePage() {
   );
 
   return (
-    <MiniAppStore
+    <StorefrontSwitch
       initialCategories={initialCatalog.categories}
       initialProducts={sanitizedProducts}
     />

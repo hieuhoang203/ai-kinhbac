@@ -7,6 +7,7 @@ import {
   notifyAdminInsufficientBalancePreOrder,
 } from "@/lib/payos-server";
 import { calculateSellingPrice, getPricingConfigAsync } from "@/lib/pricing";
+import { getWebSessionUser } from "@/lib/web-auth";
 
 export const maxDuration = 30;
 
@@ -80,6 +81,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const webUser = getWebSessionUser(req);
+    const rawBuyerEmail = body?.buyerEmail ? String(body.buyerEmail).trim().toLowerCase() : "";
+    const effectiveBuyerEmail = webUser?.email || rawBuyerEmail || undefined;
+    const effectiveCustomerName =
+      (body?.customerFullName ? String(body.customerFullName).trim() : "") ||
+      webUser?.fullName ||
+      effectiveBuyerEmail ||
+      undefined;
+
     const result = await createPayOsPayment({
       productId: product.id,
       productName: product.name,
@@ -91,9 +101,11 @@ export async function POST(req: NextRequest) {
       durationType: product.durationType,
       warrantyDays: product.warrantyDays ?? undefined,
       customerEmail: body?.customerEmail ? String(body.customerEmail) : undefined,
+      buyerEmail: effectiveBuyerEmail,
+      webUserId: webUser?.id,
       telegramUserId: body?.telegramUserId ? Number(body.telegramUserId) : undefined,
       telegramUsername: body?.telegramUsername ? String(body.telegramUsername) : undefined,
-      customerFullName: body?.customerFullName ? String(body.customerFullName) : undefined,
+      customerFullName: effectiveCustomerName,
       returnUrl: body?.returnUrl ? String(body.returnUrl) : undefined,
       cancelUrl: body?.cancelUrl ? String(body.cancelUrl) : undefined,
     });
