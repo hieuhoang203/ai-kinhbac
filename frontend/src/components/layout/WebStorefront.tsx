@@ -957,13 +957,29 @@ export function WebStorefront({
           <div className="web-auth-actions">
             {webUser ? (
               <>
-                <span className="status-chip" style={{ fontSize: 12 }}>
-                  <User size={13} /> {webUser.fullName}
+                <span
+                  className="status-chip"
+                  style={{
+                    height: 36,
+                    padding: "0 14px",
+                    fontSize: 13,
+                    borderRadius: 999,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <User size={14} /> {webUser.fullName}
                 </span>
                 <button
                   type="button"
                   className="btn-secondary"
-                  style={{ height: 36, padding: "0 12px", fontSize: 12.5 }}
+                  style={{
+                    height: 36,
+                    padding: "0 14px",
+                    fontSize: 13,
+                    borderRadius: 999,
+                  }}
                   onClick={handleLogout}
                 >
                   <LogOut size={14} /> Đăng xuất
