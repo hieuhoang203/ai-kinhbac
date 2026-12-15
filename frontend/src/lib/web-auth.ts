@@ -28,16 +28,39 @@ export async function ensureWebUserSchema(): Promise<void> {
   try {
     await dbQuery(`
       CREATE TABLE IF NOT EXISTS web_users (
-        id            BIGSERIAL PRIMARY KEY,
-        email         VARCHAR(255) NOT NULL UNIQUE,
-        password_hash TEXT NOT NULL,
-        full_name     VARCHAR(255),
-        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        id                 BIGSERIAL PRIMARY KEY,
+        email              VARCHAR(255) NOT NULL UNIQUE,
+        password_hash      TEXT NOT NULL,
+        full_name          VARCHAR(255),
+        referral_code      VARCHAR(32) UNIQUE,
+        referred_by_web_id BIGINT,
+        referral_count     INTEGER NOT NULL DEFAULT 0,
+        reward_balance     BIGINT NOT NULL DEFAULT 0,
+        qr_image_url       TEXT,
+        bank_note          VARCHAR(255),
+        total_orders       INTEGER NOT NULL DEFAULT 0,
+        total_spent        BIGINT NOT NULL DEFAULT 0,
+        created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_login_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+    await dbQuery(`ALTER TABLE web_users ADD COLUMN IF NOT EXISTS referral_code VARCHAR(32)`);
+    await dbQuery(`ALTER TABLE web_users ADD COLUMN IF NOT EXISTS referred_by_web_id BIGINT`);
+    await dbQuery(`ALTER TABLE web_users ADD COLUMN IF NOT EXISTS referral_count INTEGER NOT NULL DEFAULT 0`);
+    await dbQuery(`ALTER TABLE web_users ADD COLUMN IF NOT EXISTS reward_balance BIGINT NOT NULL DEFAULT 0`);
+    await dbQuery(`ALTER TABLE web_users ADD COLUMN IF NOT EXISTS qr_image_url TEXT`);
+    await dbQuery(`ALTER TABLE web_users ADD COLUMN IF NOT EXISTS bank_note VARCHAR(255)`);
+    await dbQuery(`ALTER TABLE web_users ADD COLUMN IF NOT EXISTS total_orders INTEGER NOT NULL DEFAULT 0`);
+    await dbQuery(`ALTER TABLE web_users ADD COLUMN IF NOT EXISTS total_spent BIGINT NOT NULL DEFAULT 0`);
+    await dbQuery(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_web_users_referral_code
+      ON web_users (LOWER(referral_code))
+      WHERE referral_code IS NOT NULL
+    `);
+
     await dbQuery(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS web_user_id BIGINT`);
     await dbQuery(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_email VARCHAR(255)`);
+    await dbQuery(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS web_referrer_id BIGINT`);
     await dbQuery(`
       CREATE INDEX IF NOT EXISTS idx_orders_web_user
       ON orders (web_user_id, created_at DESC)
@@ -46,10 +69,24 @@ export async function ensureWebUserSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_orders_buyer_email
       ON orders (LOWER(buyer_email), created_at DESC)
     `);
+
+    // Allow withdrawal_requests to serve both Telegram Mini App users and Web users
+    await dbQuery(`ALTER TABLE withdrawal_requests ALTER COLUMN telegram_user_id DROP NOT NULL`);
+    await dbQuery(`ALTER TABLE withdrawal_requests ADD COLUMN IF NOT EXISTS web_user_id BIGINT`);
+    await dbQuery(`ALTER TABLE withdrawal_requests ADD COLUMN IF NOT EXISTS buyer_email VARCHAR(255)`);
+    await dbQuery(`
+      CREATE INDEX IF NOT EXISTS idx_withdrawals_web_user_created
+      ON withdrawal_requests (web_user_id, created_at DESC)
+    `);
+
     globalThis.__aishopWebSchemaReady = true;
   } catch (err) {
     console.warn("ensureWebUserSchema warning:", err instanceof Error ? err.message : err);
   }
+}
+
+export function buildWebReferralCode(webUserId: number): string {
+  return `WEB${1000 + Number(webUserId)}`;
 }
 
 export function hashWebPassword(password: string): string {

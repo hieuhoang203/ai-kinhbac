@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbQuery } from "@/lib/db";
 import {
   attachWebSessionCookie,
+  buildWebReferralCode,
   ensureWebUserSchema,
   hashWebPassword,
   isValidEmail,
@@ -17,11 +18,13 @@ export async function POST(req: NextRequest) {
       email?: string;
       password?: string;
       fullName?: string;
+      referralCode?: string;
     } | null;
 
     const email = String(body?.email || "").trim().toLowerCase();
     const password = String(body?.password || "");
     const fullName = String(body?.fullName || "").trim() || email.split("@")[0];
+    const referralCodeInput = String(body?.referralCode || "").trim().toUpperCase();
 
     if (!isValidEmail(email)) {
       return NextResponse.json(
@@ -47,12 +50,25 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Resolve optional referrer (strictly prevent self-referral)
+    let referredByWebId: number | null = null;
+    if (referralCodeInput && /^WEB\d+$/i.test(referralCodeInput)) {
+      const refRes = await dbQuery<{ id: number; email: string }>(
+        `SELECT id, email FROM web_users WHERE LOWER(referral_code) = LOWER($1) LIMIT 1`,
+        [referralCodeInput]
+      );
+      const refRow = refRes?.rows[0];
+      if (refRow && refRow.email.toLowerCase() !== email) {
+        referredByWebId = Number(refRow.id);
+      }
+    }
+
     const passwordHash = hashWebPassword(password);
     const inserted = await dbQuery<{ id: number; email: string; full_name: string | null }>(
-      `INSERT INTO web_users (email, password_hash, full_name)
-       VALUES ($1, $2, $3)
+      `INSERT INTO web_users (email, password_hash, full_name, referred_by_web_id)
+       VALUES ($1, $2, $3, $4)
        RETURNING id, email, full_name`,
-      [email, passwordHash, fullName.slice(0, 120)]
+      [email, passwordHash, fullName.slice(0, 120), referredByWebId]
     );
 
     const row = inserted?.rows[0];
@@ -62,6 +78,12 @@ export async function POST(req: NextRequest) {
         { status: 500 }
       );
     }
+
+    const ownReferralCode = buildWebReferralCode(Number(row.id));
+    await dbQuery(`UPDATE web_users SET referral_code = $2 WHERE id = $1`, [
+      row.id,
+      ownReferralCode,
+    ]).catch(() => {});
 
     // Auto-link any prior guest orders purchased with this same email
     await dbQuery(

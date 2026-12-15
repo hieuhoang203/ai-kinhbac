@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Copy,
   Download,
+  Gift,
   Loader2,
   LogIn,
   LogOut,
@@ -24,8 +25,10 @@ import {
   ShoppingBag,
   Sparkles,
   Store,
+  Upload,
   User,
   UserPlus,
+  Wallet,
   X,
   Zap,
 } from "lucide-react";
@@ -43,7 +46,13 @@ import type {
   SourceCategory,
   SourceOrderResponse,
   SourceProduct,
+  WalletState,
 } from "@/types";
+
+interface WebWalletState extends WalletState {
+  referralCode?: string;
+  referralLink?: string;
+}
 
 interface WebUser {
   id: number;
@@ -56,7 +65,7 @@ interface WebStorefrontProps {
   initialProducts?: SourceProduct[];
 }
 
-type WebTab = "shop" | "orders" | "lookup";
+type WebTab = "shop" | "orders" | "lookup" | "wallet";
 
 const GUEST_ORDERS_STORAGE_KEY = "aishop_web_guest_orders_v1";
 const WEB_PRODUCTS_PAGE_SIZE = 12;
@@ -128,6 +137,14 @@ export function WebStorefront({
 
   // Web Auth state
   const [webUser, setWebUser] = useState<WebUser | null>(null);
+
+  // Web Wallet & Referral state
+  const [wallet, setWallet] = useState<WebWalletState | null>(null);
+  const [bankNoteInput, setBankNoteInput] = useState("");
+  const [isUploadingQr, setIsUploadingQr] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState("");
+  const [isWithdrawing, setIsWithdrawing] = useState(false);
+  const [withdrawPage, setWithdrawPage] = useState(1);
 
   // Orders & Guest Lookup
   const [orders, setOrders] = useState<LocalOrderHistoryItem[]>([]);
@@ -208,7 +225,10 @@ export function WebStorefront({
       setWebUser(user);
 
       if (user) {
-        const ordRes = await fetch("/api/orders", { cache: "no-store" });
+        const [ordRes, walRes] = await Promise.all([
+          fetch("/api/orders", { cache: "no-store" }),
+          fetch("/api/wallet", { cache: "no-store" }),
+        ]);
         const ordJson = (await ordRes.json().catch(() => null)) as {
           success?: boolean;
           orders?: LocalOrderHistoryItem[];
@@ -216,8 +236,16 @@ export function WebStorefront({
         if (ordJson?.success && Array.isArray(ordJson.orders)) {
           setOrders(ordJson.orders);
         }
+        const walJson = (await walRes.json().catch(() => null)) as (WebWalletState & {
+          success?: boolean;
+        }) | null;
+        if (walJson?.success) {
+          setWallet(walJson);
+          setBankNoteInput(walJson.bankNote || "");
+        }
       } else {
         setOrders([]);
+        setWallet(null);
       }
     } catch {
       // ignore
@@ -249,6 +277,19 @@ export function WebStorefront({
   }, []);
 
   useEffect(() => {
+    // Capture ?ref=WEB... if someone lands on homepage via referral link
+    if (typeof window !== "undefined") {
+      const ref = (new URLSearchParams(window.location.search).get("ref") || "")
+        .trim()
+        .toUpperCase();
+      if (ref && /^WEB\d+$/i.test(ref)) {
+        try {
+          localStorage.setItem("aishop_web_ref_code", ref);
+        } catch {
+          // ignore
+        }
+      }
+    }
     loadWebSessionAndOrders();
     refreshCatalog();
   }, [loadWebSessionAndOrders, refreshCatalog]);
@@ -344,7 +385,68 @@ export function WebStorefront({
     await fetch("/api/web/auth/logout", { method: "POST" }).catch(() => {});
     setWebUser(null);
     setOrders([]);
+    setWallet(null);
     showToast("Đã đăng xuất tài khoản");
+  };
+
+  const handleUploadBankQr = async (file?: File | null) => {
+    if (!webUser) return;
+    setIsUploadingQr(true);
+    try {
+      const fd = new FormData();
+      if (file) fd.append("file", file);
+      fd.append("bankNote", bankNoteInput.trim());
+      const res = await fetch("/api/wallet/qr", { method: "POST", body: fd });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        qrImageUrl?: string | null;
+        bankNote?: string;
+        message?: string;
+      } | null;
+      if (res.ok && json?.success) {
+        showToast(file ? "Đã lưu ảnh mã QR ngân hàng!" : "Đã lưu thông tin ngân hàng!");
+        await loadWebSessionAndOrders();
+      } else {
+        showToast(json?.message || "Không thể lưu mã QR ngân hàng");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi tải mã QR");
+    } finally {
+      setIsUploadingQr(false);
+    }
+  };
+
+  const handleRequestWithdraw = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!webUser) return;
+    const amount = Math.round(Number(withdrawAmount.replace(/[^\d]/g, "")));
+    if (!amount || amount < (wallet?.minWithdraw ?? 50_000)) {
+      showToast(`Số tiền rút tối thiểu là ${formatVnd(wallet?.minWithdraw ?? 50_000)}`);
+      return;
+    }
+    setIsWithdrawing(true);
+    try {
+      const res = await fetch("/api/wallet/withdraw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        message?: string;
+      } | null;
+      if (res.ok && json?.success) {
+        showToast(json.message || "Đã gửi yêu cầu rút tiền thành công!");
+        setWithdrawAmount("");
+        await loadWebSessionAndOrders();
+      } else {
+        showToast(json?.message || "Không thể gửi yêu cầu rút tiền");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi gửi yêu cầu rút tiền");
+    } finally {
+      setIsWithdrawing(false);
+    }
   };
 
   const openProductModal = (product: SourceProduct) => {
@@ -962,6 +1064,14 @@ export function WebStorefront({
               <Search size={14} style={{ marginRight: 5, verticalAlign: "-2px" }} />
               Tra cứu đơn
             </button>
+            <button
+              type="button"
+              className={`cat-pill ${activeTab === "wallet" ? "active" : ""}`}
+              onClick={() => setActiveTab("wallet")}
+            >
+              <Gift size={14} style={{ marginRight: 5, verticalAlign: "-2px" }} />
+              Ví &amp; Giới thiệu
+            </button>
           </nav>
 
           <div className="web-auth-actions">
@@ -1454,6 +1564,310 @@ export function WebStorefront({
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 {lookupOrders.map(renderOrderCard)}
               </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB: WEB WALLET & REFERRAL */}
+        {activeTab === "wallet" && (
+          <section
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 16,
+              maxWidth: 820,
+              margin: "0 auto",
+              width: "100%",
+            }}
+          >
+            {!webUser ? (
+              <div className="panel-card" style={{ textAlign: "center", padding: 36, gap: 14 }}>
+                <Gift size={42} color="#00e676" style={{ margin: "0 auto" }} />
+                <h2 style={{ fontSize: 20, fontWeight: 800 }}>
+                  Mời bạn bè — Nhận ngay 5.000₫ / lượt
+                </h2>
+                <p style={{ fontSize: 13.5, color: "var(--text-secondary)", maxWidth: 520, margin: "0 auto", lineHeight: 1.55 }}>
+                  Đăng nhập hoặc tạo tài khoản miễn phí để nhận <strong>Link giới thiệu riêng</strong>.
+                  Khi bạn bè đăng ký qua link của bạn và mua đơn đầu tiên từ{" "}
+                  <strong>50.000₫</strong>, bạn nhận ngay <strong>+5.000₫</strong> vào Ví Điểm
+                  Thưởng — đủ 50.000₫ rút trực tiếp về ngân hàng!
+                </p>
+                <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap", marginTop: 4 }}>
+                  <Link
+                    href="/register"
+                    className="btn-primary"
+                    style={{ width: "auto", height: 42, padding: "0 20px", textDecoration: "none" }}
+                  >
+                    <UserPlus size={15} /> Đăng ký nhận link giới thiệu
+                  </Link>
+                  <Link
+                    href="/login"
+                    className="btn-secondary"
+                    style={{ height: 42, padding: "0 18px", textDecoration: "none" }}
+                  >
+                    <LogIn size={15} /> Đăng nhập
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Referral Card */}
+                <div
+                  className="panel-card"
+                  style={{
+                    background: "linear-gradient(135deg, #0b2015 0%, #07100b 100%)",
+                    borderColor: "var(--border-strong)",
+                    gap: 14,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <h2 style={{ fontSize: 17, fontWeight: 800, display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <Gift size={18} color="#00e676" /> Mời bạn bè — Nhận ngay 5.000₫
+                    </h2>
+                    <span className="status-chip">REFERRAL</span>
+                  </div>
+                  <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+                    Chia sẻ link giới thiệu của bạn. Khi bạn bè đăng ký qua link và mua đơn đầu tiên
+                    từ <strong>50.000₫</strong> thành công, bạn nhận ngay{" "}
+                    <strong style={{ color: "var(--green-neon)" }}>+5.000₫</strong> vào Ví Điểm
+                    Thưởng!
+                  </p>
+
+                  <div className="stat-pair-grid">
+                    <div className="hero-stat-box">
+                      <div style={{ fontSize: 22, fontWeight: 900, color: "var(--green-neon)" }}>
+                        {wallet?.referralCount ?? 0}
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                        Bạn bè đã mời thành công
+                      </div>
+                    </div>
+                    <div className="hero-stat-box">
+                      <div style={{ fontSize: 22, fontWeight: 900, color: "var(--green-neon)" }}>
+                        {formatVnd(wallet?.rewardBalance ?? 0)}
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                        Số dư Ví Điểm Thưởng
+                      </div>
+                    </div>
+                  </div>
+
+                  {wallet?.referralLink && (
+                    <div className="input-action-row">
+                      <input
+                        type="text"
+                        readOnly
+                        value={wallet.referralLink}
+                        className="search-input"
+                        style={{ fontSize: 12.5, height: 42 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{ width: "auto", height: 42, padding: "0 16px", fontSize: 13, whiteSpace: "nowrap" }}
+                        onClick={() => copyText(wallet.referralLink || "", "Đã sao chép link giới thiệu!")}
+                      >
+                        <Copy size={14} /> Sao chép link
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Bank QR & Withdraw Card */}
+                <div className="panel-card" style={{ gap: 14 }}>
+                  <h3 style={{ fontSize: 16, fontWeight: 800, display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <Wallet size={17} color="#00e676" /> Rút tiền về ngân hàng (tối thiểu{" "}
+                    {formatVnd(wallet?.minWithdraw ?? 50_000)})
+                  </h3>
+
+                  <div className="web-form-grid" style={{ alignItems: "start" }}>
+                    {/* Left: Upload Bank QR */}
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700 }}>1. Mã QR ngân hàng nhận tiền</div>
+                      {wallet?.qrImageUrl ? (
+                        <div
+                          style={{
+                            background: "#ffffff",
+                            padding: 10,
+                            borderRadius: 12,
+                            width: "fit-content",
+                            border: "2px solid var(--border-strong)",
+                          }}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={wallet.qrImageUrl}
+                            alt="Mã QR nhận tiền của bạn"
+                            style={{ width: 150, height: 150, objectFit: "contain", display: "block" }}
+                          />
+                        </div>
+                      ) : (
+                        <div
+                          style={{
+                            padding: 14,
+                            borderRadius: 10,
+                            border: "1px dashed var(--border-strong)",
+                            fontSize: 12.5,
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          Chưa có mã QR nhận tiền. Vui lòng tải ảnh QR ngân hàng của bạn lên trước
+                          khi rút.
+                        </div>
+                      )}
+
+                      <label
+                        className="btn-secondary"
+                        style={{
+                          height: 38,
+                          padding: "0 14px",
+                          fontSize: 12.5,
+                          width: "fit-content",
+                          cursor: isUploadingQr ? "wait" : "pointer",
+                        }}
+                      >
+                        <Upload size={14} />{" "}
+                        {isUploadingQr
+                          ? "Đang tải ảnh QR..."
+                          : wallet?.qrImageUrl
+                            ? "Đổi ảnh mã QR"
+                            : "Tải ảnh mã QR lên"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={isUploadingQr}
+                          style={{ display: "none" }}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleUploadBankQr(f);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+
+                      <div className="field">
+                        <label>Ghi chú ngân hàng (VD: MB Bank - 0966... - Tên chủ TK)</label>
+                        <div className="input-action-row">
+                          <input
+                            type="text"
+                            placeholder="Ngân hàng - STK - Chủ tài khoản"
+                            value={bankNoteInput}
+                            onChange={(e) => setBankNoteInput(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ height: 42, padding: "0 14px", fontSize: 12.5, whiteSpace: "nowrap" }}
+                            disabled={isUploadingQr}
+                            onClick={() => handleUploadBankQr(null)}
+                          >
+                            Lưu ghi chú
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right: Withdraw Form */}
+                    <form onSubmit={handleRequestWithdraw} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700 }}>2. Gửi lệnh rút tiền</div>
+                      <div className="field">
+                        <label>Số tiền muốn rút (VNĐ)</label>
+                        <input
+                          type="number"
+                          min={wallet?.minWithdraw ?? 50_000}
+                          step={1000}
+                          placeholder={`Tối thiểu ${(wallet?.minWithdraw ?? 50_000).toLocaleString("vi-VN")}`}
+                          value={withdrawAmount}
+                          onChange={(e) => setWithdrawAmount(e.target.value)}
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="btn-primary"
+                        disabled={
+                          isWithdrawing ||
+                          !wallet?.qrImageUrl ||
+                          (wallet?.rewardBalance ?? 0) < (wallet?.minWithdraw ?? 50_000)
+                        }
+                      >
+                        <Wallet size={15} />{" "}
+                        {isWithdrawing ? "Đang gửi yêu cầu..." : "Gửi yêu cầu rút tiền"}
+                      </button>
+                      {(wallet?.rewardBalance ?? 0) < (wallet?.minWithdraw ?? 50_000) && (
+                        <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          Bạn cần tối thiểu {formatVnd(wallet?.minWithdraw ?? 50_000)} trong ví để
+                          tạo lệnh rút tiền.
+                        </p>
+                      )}
+                    </form>
+                  </div>
+                </div>
+
+                {/* Withdrawal History */}
+                <div className="panel-card" style={{ gap: 12 }}>
+                  <h3 style={{ fontSize: 15, fontWeight: 800 }}>
+                    Lịch sử rút tiền ({wallet?.withdrawals?.length ?? 0})
+                  </h3>
+                  {!wallet?.withdrawals || wallet.withdrawals.length === 0 ? (
+                    <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                      Bạn chưa có yêu cầu rút tiền nào.
+                    </p>
+                  ) : (
+                    <>
+                      {wallet.withdrawals
+                        .slice((withdrawPage - 1) * 5, withdrawPage * 5)
+                        .map((w) => (
+                          <div
+                            key={w.id}
+                            style={{
+                              padding: "10px 12px",
+                              borderRadius: 10,
+                              background: "var(--bg-base)",
+                              border: "1px solid var(--border-subtle)",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              flexWrap: "wrap",
+                              gap: 8,
+                            }}
+                          >
+                            <div>
+                              <strong style={{ fontSize: 13.5 }}>
+                                #{w.requestCode} — {formatVnd(w.amount)}
+                              </strong>
+                              <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
+                                {w.createdAt}
+                                {w.adminNote ? ` • Ghi chú: ${w.adminNote}` : ""}
+                              </div>
+                            </div>
+                            <span
+                              className={`status-chip ${
+                                w.status === "APPROVED"
+                                  ? "tone-success"
+                                  : w.status === "REJECTED"
+                                    ? "tone-danger"
+                                    : "tone-warning"
+                              }`}
+                            >
+                              {w.status === "APPROVED"
+                                ? "Đã chuyển khoản"
+                                : w.status === "REJECTED"
+                                  ? "Từ chối (Đã hoàn ví)"
+                                  : "Đang chờ duyệt"}
+                            </span>
+                          </div>
+                        ))}
+                      <Pagination
+                        page={withdrawPage}
+                        pageSize={5}
+                        totalItems={wallet.withdrawals.length}
+                        unitLabel="lệnh rút"
+                        onPageChange={setWithdrawPage}
+                      />
+                    </>
+                  )}
+                </div>
+              </>
             )}
           </section>
         )}

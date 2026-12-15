@@ -615,6 +615,68 @@ export async function createPayOsPayment(input: {
   };
 }
 
+async function creditWebUserOrderAndReferral(orderId: number, totalAmount: number): Promise<void> {
+  try {
+    await ensureWebUserSchema();
+    const ordRes = await dbQuery<{ web_user_id: string | null }>(
+      `SELECT web_user_id FROM orders WHERE id = $1 LIMIT 1`,
+      [orderId]
+    );
+    const webUserId = ordRes?.rows[0]?.web_user_id ? Number(ordRes.rows[0].web_user_id) : 0;
+    if (!webUserId) return;
+
+    await dbQuery(
+      `UPDATE web_users
+       SET total_orders = total_orders + 1,
+           total_spent = total_spent + $2
+       WHERE id = $1`,
+      [webUserId, totalAmount]
+    );
+
+    const MIN_REFERRAL_ORDER_VND = 50_000;
+    const REFERRAL_REWARD_VND = 5_000;
+    if (totalAmount < MIN_REFERRAL_ORDER_VND) return;
+
+    const userRes = await dbQuery<{
+      referred_by_web_id: string | null;
+      already_rewarded: boolean;
+    }>(
+      `SELECT u.referred_by_web_id,
+              EXISTS (
+                SELECT 1 FROM orders o
+                WHERE o.web_user_id = $1 AND o.referral_rewarded = TRUE
+              ) AS already_rewarded
+       FROM web_users u
+       WHERE u.id = $1`,
+      [webUserId]
+    );
+    const info = userRes?.rows[0];
+    if (!info || !info.referred_by_web_id || info.already_rewarded) return;
+    const referrerId = Number(info.referred_by_web_id);
+    if (!referrerId || referrerId === webUserId) return;
+
+    // Atomic single-claim on the order row — prevents double-crediting
+    const claimed = await dbQuery<{ id: number }>(
+      `UPDATE orders
+       SET web_referrer_id = $2, referral_rewarded = TRUE
+       WHERE id = $1 AND referral_rewarded = FALSE
+       RETURNING id`,
+      [orderId, referrerId]
+    );
+    if (!claimed || claimed.rows.length === 0) return;
+
+    await dbQuery(
+      `UPDATE web_users
+       SET referral_count = referral_count + 1,
+           reward_balance = reward_balance + $2
+       WHERE id = $1`,
+      [referrerId, REFERRAL_REWARD_VND]
+    );
+  } catch (err) {
+    console.warn("creditWebUserOrderAndReferral warning:", err instanceof Error ? err.message : err);
+  }
+}
+
 export async function fulfillAltivoxOrderOnce(
   orderCode: number,
   fallbackCtx?: PendingOrderContext | null,
@@ -639,6 +701,7 @@ export async function fulfillAltivoxOrderOnce(
   let sourceBuyAttempted = false;
   try {
     const existingRes = await dbQuery<{
+      id: number;
       order_code: string;
       product_id: string;
       product_name: string;
@@ -882,6 +945,11 @@ export async function fulfillAltivoxOrderOnce(
                 `⏳ Đơn hàng của bạn đang được hệ thống xử lý và sẽ tự động gửi thông tin tài khoản về đây trong ít phút. Cảm ơn bạn đã chờ đợi!`
             )
           );
+        }
+
+        // Credit Web user stats & Web referral reward if this order belongs to a Web account
+        if (ok) {
+          postTasks.push(creditWebUserOrderAndReferral(row.id, Number(row.total_amount)));
         }
 
         // Admin Telegram: includes credentials + Altivox source wallet balance
@@ -1635,6 +1703,9 @@ export async function retryFailedOrderFulfillment(
       })()
     );
   }
+
+  // Credit Web user stats & Web referral reward if this order belongs to a Web account
+  postTasks.push(creditWebUserOrderAndReferral(row.id, Number(row.total_amount)));
 
   // 7. Notify Admin with exact buyer + delivered credentials + updated Altivox balance
   postTasks.push(

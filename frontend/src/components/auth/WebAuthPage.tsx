@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowLeft, Eye, EyeOff, LogIn, ShieldCheck, Sparkles, UserPlus } from "lucide-react";
@@ -15,9 +15,33 @@ export function WebAuthPage({ initialMode }: WebAuthPageProps) {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [referralCode, setReferralCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const urlRef = (params.get("ref") || "").trim().toUpperCase();
+    if (urlRef && /^WEB\d+$/i.test(urlRef)) {
+      setReferralCode(urlRef);
+      try {
+        localStorage.setItem("aishop_web_ref_code", urlRef);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    try {
+      const savedRef = (localStorage.getItem("aishop_web_ref_code") || "").trim().toUpperCase();
+      if (savedRef && /^WEB\d+$/i.test(savedRef)) {
+        setReferralCode(savedRef);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,6 +56,7 @@ export function WebAuthPage({ initialMode }: WebAuthPageProps) {
           email: email.trim(),
           password,
           fullName: mode === "register" ? fullName.trim() || undefined : undefined,
+          referralCode: mode === "register" ? referralCode.trim() || undefined : undefined,
         }),
       });
       const json = (await res.json().catch(() => null)) as {
@@ -151,15 +176,31 @@ export function WebAuthPage({ initialMode }: WebAuthPageProps) {
 
           <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {mode === "register" && (
-              <div className="field">
-                <label>Họ tên / Tên hiển thị</label>
-                <input
-                  type="text"
-                  placeholder="VD: Nguyễn Văn A"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                />
-              </div>
+              <>
+                <div className="field">
+                  <label>Họ tên / Tên hiển thị</label>
+                  <input
+                    type="text"
+                    placeholder="VD: Nguyễn Văn A"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                  />
+                </div>
+                {referralCode && (
+                  <div
+                    style={{
+                      background: "rgba(0, 230, 118, 0.08)",
+                      border: "1px solid var(--border-strong)",
+                      borderRadius: 10,
+                      padding: "8px 12px",
+                      fontSize: 12.5,
+                      color: "var(--green-bright)",
+                    }}
+                  >
+                    🎁 Bạn đang đăng ký qua mã giới thiệu: <strong>{referralCode}</strong>
+                  </div>
+                )}
+              </>
             )}
 
             <div className="field">

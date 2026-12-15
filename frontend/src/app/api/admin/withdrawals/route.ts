@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest } from "@/lib/admin-auth";
 import { dbQuery } from "@/lib/db";
 import { sendTelegramText } from "@/lib/telegram-notify";
+import { ensureWebUserSchema } from "@/lib/web-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -11,31 +12,57 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    await ensureWebUserSchema();
+
     const [wdRes, custRes] = await Promise.all([
       dbQuery(
-        `SELECT w.id, w.request_code, w.telegram_user_id, w.telegram_username,
+        `SELECT w.id, w.request_code, w.telegram_user_id,
+                COALESCE(w.telegram_username, w.buyer_email, wu.email) AS telegram_username,
+                w.web_user_id, w.buyer_email,
                 w.customer_name, w.amount, w.qr_image_url, w.bank_note, w.status,
                 w.admin_note, w.created_at, w.processed_at,
-                COALESCE(c.reward_balance, 0) AS current_balance,
-                COALESCE(c.referral_count, 0) AS referral_count,
-                COALESCE(c.total_orders, 0) AS total_orders
+                COALESCE(c.reward_balance, wu.reward_balance, 0) AS current_balance,
+                COALESCE(c.referral_count, wu.referral_count, 0) AS referral_count,
+                COALESCE(c.total_orders, wu.total_orders, 0) AS total_orders
          FROM withdrawal_requests w
          LEFT JOIN customers c ON c.telegram_user_id = w.telegram_user_id
+         LEFT JOIN web_users wu ON wu.id = w.web_user_id
          ORDER BY
            CASE WHEN w.status = 'PENDING' THEN 0 ELSE 1 END,
            w.created_at DESC
          LIMIT 200`
       ),
       dbQuery(
-        `SELECT telegram_user_id, telegram_username, full_name, total_orders,
-                total_spent, referral_count, reward_balance, qr_image_url, bank_note,
-                last_seen_at
-         FROM customers
+        `SELECT * FROM (
+           SELECT telegram_user_id::text AS telegram_user_id,
+                  telegram_username,
+                  full_name,
+                  total_orders,
+                  total_spent,
+                  referral_count,
+                  reward_balance,
+                  qr_image_url,
+                  bank_note,
+                  last_seen_at
+           FROM customers
+           UNION ALL
+           SELECT ('WEB-' || id::text) AS telegram_user_id,
+                  email AS telegram_username,
+                  COALESCE(full_name, email) AS full_name,
+                  total_orders,
+                  total_spent,
+                  referral_count,
+                  reward_balance,
+                  qr_image_url,
+                  bank_note,
+                  last_login_at AS last_seen_at
+           FROM web_users
+         ) combined
          ORDER BY
            CASE WHEN qr_image_url IS NOT NULL THEN 0 ELSE 1 END,
            reward_balance DESC,
            last_seen_at DESC
-         LIMIT 200`
+         LIMIT 250`
       ),
     ]);
 
@@ -56,6 +83,8 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
+    await ensureWebUserSchema();
+
     const body = (await req.json()) as {
       id?: number;
       action?: "APPROVE" | "REJECT";
@@ -76,7 +105,8 @@ export async function PATCH(req: NextRequest) {
     const updated = await dbQuery<{
       id: number;
       request_code: string;
-      telegram_user_id: string;
+      telegram_user_id: string | null;
+      web_user_id: string | null;
       amount: string;
       customer_name: string | null;
     }>(
@@ -85,7 +115,7 @@ export async function PATCH(req: NextRequest) {
            admin_note = $3,
            processed_at = NOW()
        WHERE id = $1 AND status = 'PENDING'
-       RETURNING id, request_code, telegram_user_id, amount, customer_name`,
+       RETURNING id, request_code, telegram_user_id, web_user_id, amount, customer_name`,
       [Number(body.id), nextStatus, note]
     );
 
@@ -97,27 +127,39 @@ export async function PATCH(req: NextRequest) {
     }
 
     const row = updated.rows[0];
-    const userId = Number(row.telegram_user_id);
+    const teleUserId = row.telegram_user_id ? Number(row.telegram_user_id) : 0;
+    const webUserId = row.web_user_id ? Number(row.web_user_id) : 0;
     const amount = Number(row.amount);
 
     if (body.action === "REJECT") {
-      // Auto-refund locked funds back to customer's reward wallet
-      await dbQuery(
-        `UPDATE customers
-         SET reward_balance = reward_balance + $2
-         WHERE telegram_user_id = $1`,
-        [userId, amount]
-      );
+      // Auto-refund locked funds back to the exact owner's reward wallet (Web or Telegram)
+      if (webUserId > 0) {
+        await dbQuery(
+          `UPDATE web_users
+           SET reward_balance = reward_balance + $2
+           WHERE id = $1`,
+          [webUserId, amount]
+        );
+      } else if (teleUserId > 0) {
+        await dbQuery(
+          `UPDATE customers
+           SET reward_balance = reward_balance + $2
+           WHERE telegram_user_id = $1`,
+          [teleUserId, amount]
+        );
+      }
 
+      if (teleUserId > 0) {
+        void sendTelegramText(
+          teleUserId,
+          `Yêu cầu rút tiền #${row.request_code} (${amount.toLocaleString("vi-VN")}đ) đã bị từ chối.\n` +
+            (note ? `Lý do: ${note}\n` : "") +
+            `Hệ thống đã tự động hoàn lại ${amount.toLocaleString("vi-VN")}đ về Ví Điểm Thưởng của bạn.`
+        );
+      }
+    } else if (teleUserId > 0) {
       void sendTelegramText(
-        userId,
-        `Yêu cầu rút tiền #${row.request_code} (${amount.toLocaleString("vi-VN")}đ) đã bị từ chối.\n` +
-          (note ? `Lý do: ${note}\n` : "") +
-          `Hệ thống đã tự động hoàn lại ${amount.toLocaleString("vi-VN")}đ về Ví Điểm Thưởng của bạn.`
-      );
-    } else {
-      void sendTelegramText(
-        userId,
+        teleUserId,
         `CHUYỂN KHOẢN THÀNH CÔNG!\n\n` +
           `Mã lệnh rút: #${row.request_code}\n` +
           `Số tiền: ${amount.toLocaleString("vi-VN")}đ\n` +
