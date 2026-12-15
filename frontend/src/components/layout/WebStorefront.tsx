@@ -118,6 +118,7 @@ export function WebStorefront({
   const [categories, setCategories] = useState<SourceCategory[]>(initialCategories);
   const [products, setProducts] = useState<SourceProduct[]>(initialProducts);
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+  const [showAllCategories, setShowAllCategories] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [productPage, setProductPage] = useState(1);
   const [orderPage, setOrderPage] = useState(1);
@@ -287,6 +288,7 @@ export function WebStorefront({
     for (const [name, count] of counts.entries()) {
       ordered.push({ name, count });
     }
+    ordered.sort((a, b) => b.count - a.count);
     return ordered;
   }, [categories, products]);
 
@@ -1127,33 +1129,65 @@ export function WebStorefront({
               </div>
             </section>
 
-            {/* Category Filter Strip */}
+            {/* Category Filter Strip (1 clean row + "Xem thêm" toggle) */}
             <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <div className="web-category-bar no-scrollbar">
-                <button
-                  type="button"
-                  className={`cat-pill ${selectedCategory === "ALL" ? "active" : ""}`}
-                  onClick={() => {
-                    setSelectedCategory("ALL");
-                    setProductPage(1);
-                  }}
-                >
-                  Tất cả ({products.length})
-                </button>
-                {categoryList.map((c) => (
-                  <button
-                    key={c.name}
-                    type="button"
-                    className={`cat-pill ${selectedCategory === c.name ? "active" : ""}`}
-                    onClick={() => {
-                      setSelectedCategory(c.name);
-                      setProductPage(1);
-                    }}
-                  >
-                    {c.name} ({c.count})
-                  </button>
-                ))}
-              </div>
+              {(() => {
+                const TOP_LIMIT = 6;
+                const primaryCats = categoryList.slice(0, TOP_LIMIT);
+                const extraCats = categoryList.slice(TOP_LIMIT);
+                const isSelectedInExtra = extraCats.some((c) => c.name === selectedCategory);
+                const visibleCats = showAllCategories ? categoryList : primaryCats;
+
+                return (
+                  <div className="web-category-bar no-scrollbar">
+                    <button
+                      type="button"
+                      className={`cat-pill ${selectedCategory === "ALL" ? "active" : ""}`}
+                      onClick={() => {
+                        setSelectedCategory("ALL");
+                        setProductPage(1);
+                      }}
+                    >
+                      Tất cả ({products.length})
+                    </button>
+
+                    {visibleCats.map((c) => (
+                      <button
+                        key={c.name}
+                        type="button"
+                        className={`cat-pill ${selectedCategory === c.name ? "active" : ""}`}
+                        onClick={() => {
+                          setSelectedCategory(c.name);
+                          setProductPage(1);
+                        }}
+                      >
+                        {c.name} ({c.count})
+                      </button>
+                    ))}
+
+                    {!showAllCategories && isSelectedInExtra && (
+                      <button type="button" className="cat-pill active">
+                        {selectedCategory} (
+                        {extraCats.find((c) => c.name === selectedCategory)?.count ?? 0})
+                      </button>
+                    )}
+
+                    {extraCats.length > 0 && (
+                      <button
+                        type="button"
+                        className="cat-pill"
+                        style={{
+                          borderStyle: "dashed",
+                          color: "var(--green-bright)",
+                        }}
+                        onClick={() => setShowAllCategories((v) => !v)}
+                      >
+                        {showAllCategories ? "Thu gọn ▴" : `Xem thêm (+${extraCats.length}) ▾`}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Product Grid */}
               {pagedProducts.length === 0 ? (
