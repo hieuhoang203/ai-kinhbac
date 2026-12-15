@@ -37,6 +37,7 @@ import { ClampedText } from "@/components/ui/ClampedText";
 import { AccountCredentialsBox } from "@/components/ui/AccountCredentialsBox";
 
 const ADMIN_PAGE_SIZE = 5;
+const CUSTOMERS_QR_PAGE_SIZE = 6;
 const ORDERS_PAGE_SIZE = ADMIN_PAGE_SIZE;
 const NOTIFS_PAGE_SIZE = ADMIN_PAGE_SIZE;
 
@@ -314,6 +315,8 @@ export default function AdminPricingPage() {
   const [editDeliveredText, setEditDeliveredText] = useState("");
   const [editCustomerEmail, setEditCustomerEmail] = useState("");
   const [isSavingCred, setIsSavingCred] = useState(false);
+  const [retryingOrderId, setRetryingOrderId] = useState<number | null>(null);
+  const [isAutoRetryingAll, setIsAutoRetryingAll] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   // Notifications admin state
@@ -800,6 +803,73 @@ export default function AdminPricingPage() {
     );
   }, [products, searchQuery]);
 
+  const handleRetryFailedOrder = async (order: AdminOrderRow) => {
+    const buyerLabel =
+      order.customer_name ||
+      (order.telegram_username ? `@${order.telegram_username}` : order.telegram_user_id || "Khách hàng");
+    const confirmed =
+      typeof window === "undefined"
+        ? true
+        : window.confirm(
+            `Xác nhận mua lại nguồn Altivox và giao tài khoản cho ĐÚNG khách:\n\n` +
+              `• Mã đơn: ${order.order_code}\n` +
+              `• Sản phẩm: ${order.quantity}x ${order.product_name}\n` +
+              `• Khách nhận: ${buyerLabel}\n` +
+              `• Giá vốn: ${formatVnd(Number(order.total_cost))}`
+          );
+    if (!confirmed) return;
+
+    setRetryingOrderId(order.id);
+    try {
+      const res = await fetch("/api/admin/orders/retry", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({ orderId: order.id }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        message?: string;
+      } | null;
+      if (res.ok && json?.success) {
+        showToast(json.message || `Đã mua lại & giao thành công đơn ${order.order_code}`);
+      } else {
+        showToast(json?.message || "Chưa thể mua lại nguồn cho đơn này");
+      }
+      await loadAllAdminData();
+    } catch {
+      showToast("Lỗi kết nối khi gọi lại nguồn giao hàng");
+    } finally {
+      setRetryingOrderId(null);
+    }
+  };
+
+  const handleAutoRetryAllFailed = async () => {
+    setIsAutoRetryingAll(true);
+    try {
+      const res = await fetch("/api/admin/orders/retry", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({ autoAll: true }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        message?: string;
+      } | null;
+      showToast(json?.message || "Đã chạy Auto-Retry đơn lỗi");
+      await loadAllAdminData();
+    } catch {
+      showToast("Lỗi kết nối khi chạy Auto-Retry");
+    } finally {
+      setIsAutoRetryingAll(false);
+    }
+  };
+
   const handleToggleWarranty = async (order: AdminOrderRow) => {
     const nextStatus =
       order.effective_warranty_status === "CLAIMED" ? "ACTIVE" : "CLAIMED";
@@ -1166,14 +1236,14 @@ export default function AdminPricingPage() {
 
   const custQrTotalPages = Math.max(
     1,
-    Math.ceil(filteredCustomersWithQr.length / ADMIN_PAGE_SIZE)
+    Math.ceil(filteredCustomersWithQr.length / CUSTOMERS_QR_PAGE_SIZE)
   );
   const safeCustQrPage = Math.min(custQrPage, custQrTotalPages);
   const pagedCustomersWithQr = useMemo(
     () =>
       filteredCustomersWithQr.slice(
-        (safeCustQrPage - 1) * ADMIN_PAGE_SIZE,
-        safeCustQrPage * ADMIN_PAGE_SIZE
+        (safeCustQrPage - 1) * CUSTOMERS_QR_PAGE_SIZE,
+        safeCustQrPage * CUSTOMERS_QR_PAGE_SIZE
       ),
     [filteredCustomersWithQr, safeCustQrPage]
   );
@@ -2310,19 +2380,48 @@ export default function AdminPricingPage() {
                 </button>
               </div>
 
-              <button
-                className="btn-primary"
-                style={{ width: "auto", height: 40, padding: "0 16px" }}
-                disabled={isExporting}
-                onClick={handleExportExcel}
-              >
-                <Download size={15} />
-                {isExporting
-                  ? "Đang xuất..."
-                  : orderStatusFilter === "ALL"
-                    ? "Xuất Excel (.xlsx) theo tháng"
-                    : `Xuất Excel • ${selectedStatusLabel}`}
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                {(() => {
+                  const retryableCount = orders.filter(
+                    (o) =>
+                      o.payment_status === "PAID" &&
+                      o.fulfillment_status === "FAILED" &&
+                      !o.delivered_text
+                  ).length;
+                  if (retryableCount === 0) return null;
+                  return (
+                    <button
+                      className="btn-secondary"
+                      style={{
+                        height: 40,
+                        padding: "0 14px",
+                        borderColor: "rgba(245, 158, 11, 0.55)",
+                        color: "#fcd34d",
+                      }}
+                      disabled={isAutoRetryingAll}
+                      onClick={handleAutoRetryAllFailed}
+                    >
+                      <RefreshCw size={14} />
+                      {isAutoRetryingAll
+                        ? "Đang tự động giao..."
+                        : `Auto-Retry đơn lỗi (${retryableCount})`}
+                    </button>
+                  );
+                })()}
+                <button
+                  className="btn-primary"
+                  style={{ width: "auto", height: 40, padding: "0 16px" }}
+                  disabled={isExporting}
+                  onClick={handleExportExcel}
+                >
+                  <Download size={15} />
+                  {isExporting
+                    ? "Đang xuất..."
+                    : orderStatusFilter === "ALL"
+                      ? "Xuất Excel (.xlsx) theo tháng"
+                      : `Xuất Excel • ${selectedStatusLabel}`}
+                </button>
+              </div>
             </div>
 
             {/* Status Filter */}
@@ -2538,6 +2637,21 @@ export default function AdminPricingPage() {
                         </strong>
                       </span>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {o.payment_status === "PAID" &&
+                          o.fulfillment_status === "FAILED" &&
+                          !o.delivered_text && (
+                            <button
+                              className="btn-primary"
+                              style={{ width: "auto", height: 32, padding: "0 12px", fontSize: 12 }}
+                              disabled={retryingOrderId === o.id || isAutoRetryingAll}
+                              onClick={() => handleRetryFailedOrder(o)}
+                            >
+                              <RefreshCw size={13} />
+                              {retryingOrderId === o.id
+                                ? "Đang mua & giao..."
+                                : "Mua lại & Giao cho khách"}
+                            </button>
+                          )}
                         <button
                           className="btn-secondary"
                           style={{ height: 32, padding: "0 12px", fontSize: 12 }}
@@ -3509,7 +3623,7 @@ export default function AdminPricingPage() {
 
             <Pagination
               page={safeCustQrPage}
-              pageSize={ADMIN_PAGE_SIZE}
+              pageSize={CUSTOMERS_QR_PAGE_SIZE}
               totalItems={filteredCustomersWithQr.length}
               unitLabel="khách hàng"
               onPageChange={(p) => {

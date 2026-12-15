@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRawCatalogCached } from "@/lib/catalog-cache";
 import { encryptPayload, parseEncryptedOrPlainJson } from "@/lib/payload-crypto";
-import { createPayOsPayment } from "@/lib/payos-server";
+import {
+  createPayOsPayment,
+  getAltivoxBalanceCached,
+  notifyAdminInsufficientBalancePreOrder,
+} from "@/lib/payos-server";
 import { calculateSellingPrice, getPricingConfigAsync } from "@/lib/pricing";
 
 export const maxDuration = 30;
@@ -49,6 +53,32 @@ export async function POST(req: NextRequest) {
     const costUnitPrice = Number(product.price);
     const sellingUnitPrice = calculateSellingPrice(product.id, costUnitPrice, pricingConfig);
     const authoritativeAmount = sellingUnitPrice * quantity;
+    const totalCost = costUnitPrice * quantity;
+
+    // Layer 1: Check Altivox wallet balance BEFORE creating QR so customers never pay into an empty source wallet
+    if (totalCost > 0) {
+      const balInfo = await getAltivoxBalanceCached(25);
+      if (balInfo.status === "ok" && balInfo.balance !== null && balInfo.balance < totalCost) {
+        await notifyAdminInsufficientBalancePreOrder({
+          productId: product.id,
+          productName: product.name,
+          quantity,
+          totalCost,
+          currentBalance: balInfo.balance,
+          customerName: body?.customerFullName ? String(body.customerFullName) : undefined,
+          telegramUsername: body?.telegramUsername ? String(body.telegramUsername) : undefined,
+          telegramUserId: body?.telegramUserId ? Number(body.telegramUserId) : undefined,
+        });
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              "Sản phẩm tạm thời đang bảo trì kho, vui lòng thử lại sau ít phút hoặc liên hệ hỗ trợ!",
+          },
+          { status: 400 }
+        );
+      }
+    }
 
     const result = await createPayOsPayment({
       productId: product.id,

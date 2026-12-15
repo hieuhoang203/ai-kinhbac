@@ -102,9 +102,85 @@ async function fetchYumikoBalance(): Promise<SourceBalanceInfo> {
   }
 }
 
+const LOW_BALANCE_ALERT_VND = Math.max(
+  50_000,
+  Number(process.env.ALTIVOX_LOW_BALANCE_THRESHOLD || 200_000) || 200_000
+);
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __aishopAltivoxBalanceCache: { info: SourceBalanceInfo; fetchedAt: number } | undefined;
+  // eslint-disable-next-line no-var
+  var __aishopLowBalanceAlertAt: Map<string, number> | undefined;
+  // eslint-disable-next-line no-var
+  var __aishopAutoRetryLastRunAt: number | undefined;
+}
+
+export async function getAltivoxBalanceCached(maxAgeSec = 25): Promise<SourceBalanceInfo> {
+  const now = Date.now();
+  if (maxAgeSec > 0) {
+    const cached = globalThis.__aishopAltivoxBalanceCache;
+    if (cached && now - cached.fetchedAt < maxAgeSec * 1000) {
+      return cached.info;
+    }
+    const redisCached = await redisGetJson<SourceBalanceInfo>("aishop:altivox:balance:v1");
+    if (redisCached && redisCached.status === "ok") {
+      globalThis.__aishopAltivoxBalanceCache = { info: redisCached, fetchedAt: now };
+      return redisCached;
+    }
+  }
+
+  const fresh = await fetchAltivoxBalance();
+  if (fresh.status === "ok") {
+    globalThis.__aishopAltivoxBalanceCache = { info: fresh, fetchedAt: now };
+    if (maxAgeSec > 0) {
+      void redisSetJson("aishop:altivox:balance:v1", fresh, Math.max(10, maxAgeSec));
+    }
+  }
+  return fresh;
+}
+
+export async function notifyAdminInsufficientBalancePreOrder(params: {
+  productId: string;
+  productName: string;
+  quantity: number;
+  totalCost: number;
+  currentBalance: number;
+  customerName?: string;
+  telegramUsername?: string;
+  telegramUserId?: number;
+}): Promise<void> {
+  if (!globalThis.__aishopLowBalanceAlertAt) {
+    globalThis.__aishopLowBalanceAlertAt = new Map();
+  }
+  const key = `pre:${params.productId}`;
+  const lastAt = globalThis.__aishopLowBalanceAlertAt.get(key) || 0;
+  if (Date.now() - lastAt < 120_000) return; // 2 min cooldown per product
+  globalThis.__aishopLowBalanceAlertAt.set(key, Date.now());
+
+  const shortfall = Math.max(0, Math.ceil(params.totalCost - params.currentBalance));
+  const customerTag = params.telegramUsername
+    ? `@${params.telegramUsername}`
+    : params.telegramUserId
+      ? `ID ${params.telegramUserId}`
+      : "Khách vãng lai";
+
+  await notifyAdmins(
+    `🚨 CHẶN TẠO QR DO VÍ ALTIVOX KHÔNG ĐỦ TIỀN!\n` +
+      `Sản phẩm: ${params.quantity}x ${params.productName}\n` +
+      `Khách đang mua: ${params.customerName || "—"} (${customerTag})\n` +
+      `Giá vốn cần có: ${params.totalCost.toLocaleString("vi-VN")}đ\n` +
+      `Số dư Altivox hiện tại: ${params.currentBalance.toLocaleString("vi-VN")}đ\n` +
+      `👉 Cần nạp thêm tối thiểu: ${shortfall.toLocaleString("vi-VN")}đ`
+  );
+}
+
 export async function fetchAllSourceBalances(): Promise<SourceBalanceInfo[]> {
   // Single unified supplier: ALTIVOX
   const altivox = await fetchAltivoxBalance();
+  if (altivox.status === "ok") {
+    globalThis.__aishopAltivoxBalanceCache = { info: altivox, fetchedAt: Date.now() };
+  }
   return [altivox];
 }
 
@@ -120,7 +196,9 @@ export function formatBalanceSummary(balances: SourceBalanceInfo[]): string {
       case "ok":
         text += `  • ${b.label}: ${b.balance!.toLocaleString("vi-VN")} ${b.currency}\n`;
         if (b.balance === 0) text += `    ⚠️ Số dư bằng 0 — CẦN NẠP TIỀN NGAY!\n`;
-        else if (b.balance && b.balance < 50000) text += `    ⚠️ Số dư thấp (< 50.000đ)\n`;
+        else if (b.balance !== null && b.balance < LOW_BALANCE_ALERT_VND) {
+          text += `    ⚠️ Số dư thấp (< ${LOW_BALANCE_ALERT_VND.toLocaleString("vi-VN")}đ) — nên nạp thêm!\n`;
+        }
         break;
       case "no_key":
         text += `  • ${b.label}: Chưa cấu hình API key\n`;
@@ -131,6 +209,29 @@ export function formatBalanceSummary(balances: SourceBalanceInfo[]): string {
     }
   }
   return text;
+}
+
+function sanitizeDeliveredForBuyer(delivered?: string | null): string | undefined {
+  if (!delivered) return undefined;
+  const warningPatterns = [
+    /s[oô]\s*d[ưu]\s*k[ếe]\t?n[oô]i\s*b[ăa]ng\s*0[^.]*(?:n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng)?/i,
+    /vui\s*l[òo]ng\s*n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng/i,
+    /n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n/i,
+    /top\s*up\s*(?:your\s+)?(?:source\s+)?(?:wallet|balance)/i,
+    /wallet\s+balance\s+is\s+0/i,
+    /insufficient\s+balance/i,
+    /v[ìi]\s+(?:s[ốo]|s[ốố])\s*d[ưu]\s*k[ếe]\t?n[oô]i/i,
+  ];
+  let cleaned = delivered;
+  for (const pattern of warningPatterns) {
+    cleaned = cleaned.replace(pattern, "");
+  }
+  cleaned = cleaned
+    .replace(/[\.\;]\s*[\.\;]/g, ".")
+    .replace(/\(\s*\)/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return cleaned || undefined;
 }
 
 export interface PendingOrderContext {
@@ -660,28 +761,7 @@ export async function fulfillAltivoxOrderOnce(
         if (ok && row.telegram_user_id) {
           const buyerId = Number(row.telegram_user_id);
 
-          let cleanDelivered: string | undefined = delivered ?? undefined;
-          if (cleanDelivered) {
-            const warningPatterns = [
-              /s[oô]\s*d[ưu]\s*k[ếe]\t?n[oô]i\s*b[ăa]ng\s*0[^.]*(?:n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng)?/i,
-              /vui\s*l[òo]ng\s*n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n\s*PRO\s*tr[ưu]ớc\s*khi\s*đ[ặa]t\s*h[àa]ng/i,
-              /n[ạa]p\s*ti[ềe]n\s+v[àa]o\s*bot\s*ngu[ồo]n/i,
-              /top\s*up\s*(?:your\s+)?(?:source\s+)?(?:wallet|balance)/i,
-              /wallet\s+balance\s+is\s+0/i,
-              /insufficient\s+balance/i,
-              /v[ìi]\s+(?:s[ốo]|s[ốố])\s*d[ưu]\s*k[ếe]\t?n[oô]i/i,
-            ];
-            let cleaned = cleanDelivered;
-            for (const pattern of warningPatterns) {
-              cleaned = cleaned.replace(pattern, "");
-            }
-            cleaned = cleaned
-              .replace(/[\.\;]\s*[\.\;]/g, ".")
-              .replace(/\(\s*\)/g, "")
-              .replace(/\n{3,}/g, "\n\n")
-              .trim();
-            cleanDelivered = cleaned || undefined;
-          }
+          const cleanDelivered = sanitizeDeliveredForBuyer(delivered);
 
           // Buyer Telegram: ONLY order info, credentials, and thank-you note (NEVER source balance)
           postTasks.push(
@@ -745,6 +825,19 @@ export async function fulfillAltivoxOrderOnce(
               }
             })()
           );
+        } else if (!ok && row.telegram_user_id) {
+          // Buyer PAID but source failed: immediately reassure buyer on Telegram (never expose balance error)
+          const buyerId = Number(row.telegram_user_id);
+          postTasks.push(
+            sendTelegramText(
+              buyerId,
+              `✅ ĐÃ NHẬN THANH TOÁN!\n\n` +
+                `📦 Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
+                `🧾 Mã đơn: ${row.order_code}\n` +
+                `💰 Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n\n` +
+                `⏳ Đơn hàng của bạn đang được hệ thống xử lý và sẽ tự động gửi thông tin tài khoản về đây trong ít phút. Cảm ơn bạn đã chờ đợi!`
+            )
+          );
         }
 
         // Admin Telegram: includes credentials + Altivox source wallet balance
@@ -772,14 +865,25 @@ export async function fulfillAltivoxOrderOnce(
                   balanceSummary
               );
             } else {
+              const totalCostVnd = Number(row.cost_unit_price || 0) * Number(row.quantity || 1);
+              const altBal = balances[0]?.status === "ok" ? balances[0].balance : null;
+              const shortfall =
+                altBal !== null && totalCostVnd > altBal
+                  ? Math.ceil(totalCostVnd - altBal)
+                  : 0;
+
               await notifyAdmins(
                 `🚨 CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${sourceResult.sourceCode}!\n` +
-                  `Mã đơn: ${row.order_code} (payOS #${orderCode})\n` +
+                  `Mã đơn: ${row.order_code} (#${orderCode})\n` +
                   `Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
                   `${customerLine}\n` +
-                  `Số tiền khách đã chuyển: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+                  `Khách đã chuyển: ${Number(row.total_amount).toLocaleString("vi-VN")}đ • Giá vốn: ${totalCostVnd.toLocaleString("vi-VN")}đ\n` +
+                  (shortfall > 0
+                    ? `👉 Cần nạp thêm tối thiểu: ${shortfall.toLocaleString("vi-VN")}đ\n`
+                    : "") +
                   `Lỗi từ nguồn: ${errMsg || "Không rõ"}` +
-                  balanceSummary
+                  balanceSummary +
+                  `\n💡 Sau khi nạp tiền vào Altivox, vào Admin → Lịch sử đơn hàng bấm "Mua lại & Giao cho khách" (hoặc chờ Auto-Retry).`
               );
             }
           })()
@@ -1265,4 +1369,332 @@ export async function checkPayOsStatusAndFulfill(
     amountRemaining: expectedAmount,
     fulfillment: null,
   };
+}
+
+export interface RetryOrderResult {
+  success: boolean;
+  orderId: number;
+  orderCode?: string;
+  deliveredText?: string;
+  buyerNotified?: boolean;
+  message: string;
+}
+
+/**
+ * Strictly retries a SINGLE PAID + FAILED order by primary key `orderId`.
+ *
+ * Safety guarantees:
+ * 1. Atomic PostgreSQL lock (`WHERE id = $1 AND payment_status = 'PAID' AND fulfillment_status = 'FAILED' AND delivered_text IS NULL`)
+ *    prevents concurrent Admin click + Auto-Retry from ever double-buying.
+ * 2. Fresh Altivox balance pre-check before calling Altivox (reverts to FAILED cleanly if still insufficient).
+ * 3. Exact buyer binding: all product, order, and `telegram_user_id` fields come exclusively from the
+ *    single atomically-claimed DB row — impossible to deliver credentials to the wrong customer.
+ */
+export async function retryFailedOrderFulfillment(
+  orderId: number,
+  trigger: "admin" | "auto" = "admin"
+): Promise<RetryOrderResult> {
+  if (!Number.isInteger(orderId) || orderId <= 0) {
+    return { success: false, orderId, message: "ID đơn hàng không hợp lệ" };
+  }
+
+  // 1. Atomic single-claim lock on the EXACT order row
+  const claimRes = await dbQuery<{
+    id: number;
+    order_code: string;
+    payos_order_code: string | null;
+    product_id: string;
+    product_name: string;
+    quantity: number;
+    cost_unit_price: string;
+    total_cost: string;
+    total_amount: string;
+    customer_email: string | null;
+    telegram_user_id: string | null;
+    telegram_username: string | null;
+    customer_name: string | null;
+    warranty_days: number | null;
+    sheet_month: string | null;
+  }>(
+    `UPDATE orders
+     SET fulfillment_status = 'PROCESSING',
+         updated_at = NOW()
+     WHERE id = $1
+       AND payment_status = 'PAID'
+       AND fulfillment_status = 'FAILED'
+       AND delivered_text IS NULL
+     RETURNING id, order_code, payos_order_code, product_id, product_name,
+               quantity, cost_unit_price, total_cost, total_amount,
+               customer_email, telegram_user_id, telegram_username,
+               customer_name, warranty_days, sheet_month`,
+    [orderId]
+  );
+
+  const row = claimRes?.rows[0];
+  if (!row) {
+    return {
+      success: false,
+      orderId,
+      message:
+        "Đơn hàng không ở trạng thái Lỗi nguồn đã thanh toán (có thể đang được xử lý hoặc đã giao thành công trước đó).",
+    };
+  }
+
+  const totalCost =
+    Number(row.total_cost || 0) || Number(row.cost_unit_price || 0) * Number(row.quantity || 1);
+
+  // 2. Fresh Altivox balance pre-check BEFORE placing the order
+  const freshBal = await getAltivoxBalanceCached(0);
+  if (freshBal.status === "ok" && freshBal.balance !== null && freshBal.balance < totalCost) {
+    const shortfall = Math.ceil(totalCost - freshBal.balance);
+    await dbQuery(
+      `UPDATE orders
+       SET fulfillment_status = 'FAILED',
+           updated_at = NOW()
+       WHERE id = $1 AND fulfillment_status = 'PROCESSING'`,
+      [row.id]
+    );
+    return {
+      success: false,
+      orderId: row.id,
+      orderCode: row.order_code,
+      message: `Số dư ví Altivox hiện tại (${freshBal.balance.toLocaleString("vi-VN")}đ) chưa đủ giá vốn đơn (${totalCost.toLocaleString("vi-VN")}đ). Cần nạp thêm tối thiểu ${shortfall.toLocaleString("vi-VN")}đ.`,
+    };
+  }
+
+  // 3. Call Altivox ONCE for this exact claimed row
+  const retryTag = String(Date.now()).slice(-4);
+  const sourceResult = await placeOrderAtExactSource({
+    productId: row.product_id,
+    quantity: row.quantity,
+    clientOrderCode: `${row.order_code}_R${retryTag}`,
+    customerEmail: row.customer_email || undefined,
+    expectedCostUnitPrice: Number(row.cost_unit_price || 0),
+  });
+
+  const ok = Boolean(sourceResult.success);
+  const delivered = sourceResult.deliveredText || null;
+  const sourceCode = sourceResult.orderCode || null;
+  const errMsg = ok
+    ? null
+    : sourceResult.message || `Gọi lại nguồn ${sourceResult.sourceCode || "ALTIVOX"} thất bại`;
+
+  // 4. Persist final result strictly on `WHERE id = $1`
+  await dbQuery(
+    `UPDATE orders
+     SET fulfillment_status = $2::varchar,
+         source_order_code = COALESCE($3, source_order_code),
+         delivered_text = COALESCE($4, delivered_text),
+         error_message = $5,
+         fulfilled_at = CASE WHEN $2::varchar = 'FULFILLED' THEN NOW() ELSE fulfilled_at END,
+         updated_at = NOW()
+     WHERE id = $1`,
+    [row.id, ok ? "FULFILLED" : "FAILED", sourceCode, delivered, errMsg]
+  );
+
+  if (!ok) {
+    return {
+      success: false,
+      orderId: row.id,
+      orderCode: row.order_code,
+      message: errMsg || "Gọi lại nguồn thất bại",
+    };
+  }
+
+  // 5. Notify SSE / Redis cache for this exact payos_order_code
+  const numericPayosCode = row.payos_order_code ? Number(row.payos_order_code) : 0;
+  const fulfillmentResult: FulfillmentResult = {
+    success: true,
+    orderCode: sourceCode || row.order_code,
+    deliveredText: delivered || undefined,
+  };
+  if (numericPayosCode > 0) {
+    const stored = getPendingMap().get(numericPayosCode);
+    if (stored) stored.fulfillmentResult = fulfillmentResult;
+    await redisSetJson(`aishop:payment:fulfilled:${numericPayosCode}`, fulfillmentResult, 3600);
+    getPaymentEmitter().emit(`paid:${numericPayosCode}`, {
+      orderCode: numericPayosCode,
+      status: "PAID",
+      fulfillment: fulfillmentResult,
+    } satisfies PaymentPushEvent);
+  }
+
+  // 6. Deliver credentials EXCLUSIVELY to `row.telegram_user_id` (exact buyer of `row.id`)
+  let buyerNotified = false;
+  const postTasks: Promise<unknown>[] = [];
+
+  if (row.telegram_user_id) {
+    const exactBuyerId = Number(row.telegram_user_id);
+    const cleanDelivered = sanitizeDeliveredForBuyer(delivered);
+
+    postTasks.push(
+      sendTelegramText(
+        exactBuyerId,
+        `🎉 ĐẶT HÀNG THÀNH CÔNG!\n\n` +
+          `📦 Sản phẩm: ${row.quantity}x ${row.product_name}\n` +
+          `🧾 Mã đơn: ${sourceCode || row.order_code}\n` +
+          `💰 Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ\n` +
+          (cleanDelivered ? `\n🔑 Thông tin tài khoản:\n${cleanDelivered}\n` : "") +
+          `\n💚 Cảm ơn bạn đã tin tưởng AI Kinh Bắc!`
+      ).then((sent) => {
+        buyerNotified = sent;
+      })
+    );
+
+    // Update customer stats + referral reward (was not incremented when initial fulfillment FAILED)
+    postTasks.push(
+      (async () => {
+        await dbQuery(
+          `UPDATE customers
+           SET total_orders = total_orders + 1,
+               total_spent = total_spent + $2,
+               last_seen_at = NOW()
+           WHERE telegram_user_id = $1`,
+          [exactBuyerId, Number(row.total_amount)]
+        );
+        const MIN_REFERRAL_ORDER_VND = 50_000;
+        const REFERRAL_REWARD_VND = 5_000;
+        if (Number(row.total_amount) >= MIN_REFERRAL_ORDER_VND) {
+          const buyerRes = await dbQuery<{
+            referred_by: string | null;
+            already_rewarded: boolean;
+          }>(
+            `SELECT c.referred_by,
+                    EXISTS (
+                      SELECT 1 FROM orders o
+                      WHERE o.telegram_user_id = $1 AND o.referral_rewarded = TRUE
+                    ) AS already_rewarded
+             FROM customers c
+             WHERE c.telegram_user_id = $1`,
+            [exactBuyerId]
+          );
+          const buyerInfo = buyerRes?.rows[0];
+          if (buyerInfo && buyerInfo.referred_by && !buyerInfo.already_rewarded) {
+            const referrerId = Number(buyerInfo.referred_by);
+            await dbQuery(
+              `UPDATE customers
+               SET referral_count = referral_count + 1,
+                   reward_balance = reward_balance + $2
+               WHERE telegram_user_id = $1`,
+              [referrerId, REFERRAL_REWARD_VND]
+            );
+            await dbQuery(
+              `UPDATE orders SET referrer_id = $2, referral_rewarded = TRUE WHERE id = $1`,
+              [row.id, referrerId]
+            );
+            await sendTelegramText(
+              referrerId,
+              `🎉 Chúc mừng! Bạn bè bạn giới thiệu vừa mua đơn hàng từ 50.000đ thành công.\nBạn vừa được cộng +5.000đ vào Ví Điểm Thưởng AI Kinh Bắc!`
+            );
+          }
+        }
+      })()
+    );
+  }
+
+  // 7. Notify Admin with exact buyer + delivered credentials + updated Altivox balance
+  postTasks.push(
+    (async () => {
+      const balances = await fetchAllSourceBalances();
+      const balanceSummary = formatBalanceSummary(balances);
+      const customerLine = `Khách: ${row.customer_name || "—"} (${row.telegram_username ? "@" + row.telegram_username : row.telegram_user_id || "—"})`;
+      const triggerLabel = trigger === "auto" ? "Auto-Retry" : "Admin Retry";
+      await notifyAdmins(
+        `✅ GIAO LẠI ĐƠN THÀNH CÔNG (${triggerLabel}) — ${row.quantity}x ${row.product_name}\n` +
+          `${customerLine}\n` +
+          `Mã đơn: ${row.order_code}\n` +
+          `Số tiền: ${Number(row.total_amount).toLocaleString("vi-VN")}đ` +
+          (delivered ? `\n🔑 Thông tin tài khoản đã giao cho đúng khách:\n${delivered}` : "") +
+          balanceSummary
+      );
+    })()
+  );
+
+  await Promise.allSettled(postTasks);
+
+  return {
+    success: true,
+    orderId: row.id,
+    orderCode: sourceCode || row.order_code,
+    deliveredText: delivered || undefined,
+    buyerNotified,
+    message: `Đã mua lại nguồn và giao thành công cho đúng khách của đơn ${row.order_code}!`,
+  };
+}
+
+const RETRYABLE_ERROR_REGEX =
+  /balance|s[ốo]\s*d[ưu]|kh[ôo]ng\s*[đd][ủu]|insufficient|timeout|timed\s*out|502|503|504|k[ếe]t\s*n[ốo]i|t[ạa]m\s*th[ờo]i|network|fetch\s*failed|http\s*5\d\d/i;
+
+export async function runAutoRetryFailedOrders(options?: {
+  maxOrders?: number;
+  minIntervalSec?: number;
+}): Promise<{
+  checked: number;
+  succeeded: number;
+  failed: number;
+  skippedReason?: string;
+  results: RetryOrderResult[];
+}> {
+  const minIntervalSec = options?.minIntervalSec ?? 0;
+  if (minIntervalSec > 0) {
+    const lastRun = globalThis.__aishopAutoRetryLastRunAt || 0;
+    if (Date.now() - lastRun < minIntervalSec * 1000) {
+      return { checked: 0, succeeded: 0, failed: 0, skippedReason: "throttled", results: [] };
+    }
+    globalThis.__aishopAutoRetryLastRunAt = Date.now();
+  }
+
+  // Check fresh Altivox balance first — skip DB loop completely if balance is 0
+  const freshBal = await getAltivoxBalanceCached(0);
+  if (freshBal.status !== "ok" || freshBal.balance === null || freshBal.balance <= 0) {
+    return {
+      checked: 0,
+      succeeded: 0,
+      failed: 0,
+      skippedReason: "insufficient_or_unavailable_balance",
+      results: [],
+    };
+  }
+
+  const maxOrders = Math.min(Math.max(1, options?.maxOrders ?? 5), 10);
+  // Strictly select ONLY recent PAID + FAILED + undelivered orders (FIFO by paid_at)
+  const candidatesRes = await dbQuery<{
+    id: number;
+    total_cost: string;
+    cost_unit_price: string;
+    quantity: number;
+    error_message: string | null;
+  }>(
+    `SELECT id, total_cost, cost_unit_price, quantity, error_message
+     FROM orders
+     WHERE payment_status = 'PAID'
+       AND fulfillment_status = 'FAILED'
+       AND delivered_text IS NULL
+       AND COALESCE(paid_at, created_at) >= NOW() - INTERVAL '2 hours'
+     ORDER BY COALESCE(paid_at, created_at) ASC
+     LIMIT $1`,
+    [maxOrders]
+  );
+
+  const candidates = (candidatesRes?.rows ?? []).filter((r) => {
+    const errText = r.error_message || "";
+    // Only auto-retry balance/transient errors (never auto-retry invalid customer email, etc.)
+    if (errText && !RETRYABLE_ERROR_REGEX.test(errText)) return false;
+    const cost = Number(r.total_cost || 0) || Number(r.cost_unit_price || 0) * Number(r.quantity || 1);
+    return cost <= (freshBal.balance ?? 0);
+  });
+
+  const results: RetryOrderResult[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  // Execute strictly sequentially (FIFO) so balance is re-verified before each individual order
+  for (const c of candidates) {
+    const res = await retryFailedOrderFulfillment(c.id, "auto");
+    results.push(res);
+    if (res.success) succeeded++;
+    else failed++;
+  }
+
+  return { checked: candidates.length, succeeded, failed, results };
 }
