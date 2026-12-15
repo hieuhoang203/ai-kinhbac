@@ -265,6 +265,16 @@ export function WebStorefront({
     paymentStatusRef.current = paymentStatus;
   }, [paymentStatus]);
 
+  // Lock background scroll while checkout modal is open
+  useEffect(() => {
+    if (!selectedProduct) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [selectedProduct]);
+
   // Derived categories & filtered products
   const categoryList = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1502,9 +1512,9 @@ export function WebStorefront({
         <span className="web-zalo-label">Hỗ trợ Zalo</span>
       </a>
 
-      {/* Product Detail & SePay VietQR Modal */}
+      {/* Product Detail & SePay VietQR Modal (Centered) */}
       {selectedProduct && (
-        <div className="sheet-backdrop" onClick={() => setSelectedProduct(null)}>
+        <div className="web-modal-backdrop" onClick={() => setSelectedProduct(null)}>
           <div className="sheet web-modal" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-header">
               <strong style={{ fontSize: 15 }}>
