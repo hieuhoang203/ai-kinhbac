@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
@@ -127,12 +128,6 @@ export function WebStorefront({
 
   // Web Auth state
   const [webUser, setWebUser] = useState<WebUser | null>(null);
-  const [authModalMode, setAuthModalMode] = useState<"login" | "register" | null>(null);
-  const [authEmail, setAuthEmail] = useState("");
-  const [authPassword, setAuthPassword] = useState("");
-  const [authFullName, setAuthFullName] = useState("");
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
 
   // Orders & Guest Lookup
   const [orders, setOrders] = useState<LocalOrderHistoryItem[]>([]);
@@ -334,48 +329,6 @@ export function WebStorefront({
       ),
     [displayedOrders, safeOrderPage]
   );
-
-  // Auth submit
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!authModalMode) return;
-    setAuthError(null);
-    setIsAuthSubmitting(true);
-    try {
-      const endpoint =
-        authModalMode === "register" ? "/api/web/auth/register" : "/api/web/auth/login";
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: authEmail.trim(),
-          password: authPassword,
-          fullName: authFullName.trim() || undefined,
-        }),
-      });
-      const json = (await res.json().catch(() => null)) as {
-        success?: boolean;
-        user?: WebUser;
-        message?: string;
-      } | null;
-      if (!res.ok || !json?.success) {
-        setAuthError(json?.message || "Không thể xác thực, vui lòng thử lại");
-        return;
-      }
-      setAuthModalMode(null);
-      setAuthPassword("");
-      showToast(
-        authModalMode === "register"
-          ? `Đăng ký thành công! Chào mừng ${json.user?.fullName || ""}`
-          : `Đăng nhập thành công!`
-      );
-      await loadWebSessionAndOrders();
-    } catch {
-      setAuthError("Lỗi kết nối máy chủ");
-    } finally {
-      setIsAuthSubmitting(false);
-    }
-  };
 
   const handleLogout = async () => {
     await fetch("/api/web/auth/logout", { method: "POST" }).catch(() => {});
@@ -1018,28 +971,20 @@ export function WebStorefront({
               </>
             ) : (
               <>
-                <button
-                  type="button"
+                <Link
+                  href="/login"
                   className="btn-secondary"
-                  style={{ height: 36, padding: "0 14px", fontSize: 13 }}
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthModalMode("login");
-                  }}
+                  style={{ height: 36, padding: "0 14px", fontSize: 13, textDecoration: "none" }}
                 >
                   <LogIn size={14} /> Đăng nhập
-                </button>
-                <button
-                  type="button"
+                </Link>
+                <Link
+                  href="/register"
                   className="btn-primary"
-                  style={{ width: "auto", height: 36, padding: "0 14px", fontSize: 13 }}
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthModalMode("register");
-                  }}
+                  style={{ width: "auto", height: 36, padding: "0 14px", fontSize: 13, textDecoration: "none" }}
                 >
                   <UserPlus size={14} /> Đăng ký
-                </button>
+                </Link>
               </>
             )}
           </div>
@@ -1364,17 +1309,13 @@ export function WebStorefront({
                 </p>
               </div>
               {!webUser && (
-                <button
-                  type="button"
+                <Link
+                  href="/login"
                   className="btn-primary"
-                  style={{ width: "auto", height: 38, padding: "0 16px", fontSize: 13 }}
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthModalMode("login");
-                  }}
+                  style={{ width: "auto", height: 38, padding: "0 16px", fontSize: 13, textDecoration: "none" }}
                 >
                   <LogIn size={14} /> Đăng nhập ngay
-                </button>
+                </Link>
               )}
             </div>
 
@@ -1544,117 +1485,6 @@ export function WebStorefront({
         <span className="web-zalo-badge">Zalo</span>
         <span className="web-zalo-label">Hỗ trợ Zalo</span>
       </a>
-
-      {/* Auth Modal (Login / Register) */}
-      {authModalMode && (
-        <div className="sheet-backdrop" onClick={() => setAuthModalMode(null)}>
-          <div className="sheet web-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-header">
-              <strong style={{ fontSize: 16 }}>
-                {authModalMode === "register" ? "Tạo tài khoản AI Kinh Bắc" : "Đăng nhập tài khoản"}
-              </strong>
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 34, height: 34 }}
-                onClick={() => setAuthModalMode(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleAuthSubmit}>
-              <div className="sheet-body">
-                <div className="category-strip">
-                  <button
-                    type="button"
-                    className={`cat-pill ${authModalMode === "login" ? "active" : ""}`}
-                    onClick={() => {
-                      setAuthError(null);
-                      setAuthModalMode("login");
-                    }}
-                  >
-                    Đăng nhập
-                  </button>
-                  <button
-                    type="button"
-                    className={`cat-pill ${authModalMode === "register" ? "active" : ""}`}
-                    onClick={() => {
-                      setAuthError(null);
-                      setAuthModalMode("register");
-                    }}
-                  >
-                    Đăng ký mới
-                  </button>
-                </div>
-
-                {authModalMode === "register" && (
-                  <div className="field">
-                    <label>Họ tên / Tên hiển thị</label>
-                    <input
-                      type="text"
-                      placeholder="VD: Nguyễn Văn A"
-                      value={authFullName}
-                      onChange={(e) => setAuthFullName(e.target.value)}
-                    />
-                  </div>
-                )}
-
-                <div className="field">
-                  <label>Địa chỉ Email *</label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="ban@email.com"
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                  />
-                </div>
-
-                <div className="field">
-                  <label>Mật khẩu * (tối thiểu 6 ký tự)</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    placeholder="••••••••"
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                  />
-                </div>
-
-                {authError && (
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      padding: "10px 12px",
-                      borderRadius: 10,
-                      background: "rgba(239, 68, 68, 0.12)",
-                      border: "1px solid rgba(239, 68, 68, 0.35)",
-                      color: "#fca5a5",
-                      fontSize: 12.5,
-                    }}
-                  >
-                    <AlertCircle size={15} /> {authError}
-                  </div>
-                )}
-              </div>
-
-              <div className="sheet-footer">
-                <button type="submit" className="btn-primary" disabled={isAuthSubmitting}>
-                  {isAuthSubmitting
-                    ? "Đang xử lý..."
-                    : authModalMode === "register"
-                      ? "Đăng ký & Đăng nhập"
-                      : "Đăng nhập ngay"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Product Detail & SePay VietQR Modal */}
       {selectedProduct && (
@@ -2014,16 +1844,12 @@ export function WebStorefront({
                     <div className="field">
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                         <label>Email của bạn * (để tra cứu lại đơn hàng)</label>
-                        <button
-                          type="button"
-                          style={{ fontSize: 11.5, color: "var(--green-bright)", fontWeight: 700 }}
-                          onClick={() => {
-                            setAuthError(null);
-                            setAuthModalMode("login");
-                          }}
+                        <Link
+                          href="/login"
+                          style={{ fontSize: 11.5, color: "var(--green-bright)", fontWeight: 700, textDecoration: "none" }}
                         >
                           Đăng nhập
-                        </button>
+                        </Link>
                       </div>
                       <input
                         type="email"
