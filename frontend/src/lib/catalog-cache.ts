@@ -13,7 +13,7 @@ import { redisGetJson, redisSetJson } from "@/lib/redis";
 import { fetchAllSourcesCatalog } from "@/lib/sources";
 import type { SourceCategory, SourceProduct } from "@/types";
 
-const REDIS_CATALOG_KEY = "aishop:catalog:altivox:v8";
+const REDIS_CATALOG_KEY = "aishop:catalog:altivox:v9";
 const REDIS_CATALOG_TTL_SEC = 120;
 
 interface RawCatalogCache {

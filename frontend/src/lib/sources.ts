@@ -91,6 +91,7 @@ const ALTIVOX_ALLOWED_PATTERNS = [
   /cap\s*cut/i,
   /you\s*tube|\bytb\b/i,
   /canva/i,
+  /net\s*flix/i,
 ];
 
 const CATAI_ALLOWED_PATTERNS = [/cap\s*cut/i];
@@ -182,6 +183,7 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
         const isCapCut = /cap\s*cut/i.test(hay);
         const isCanva = /canva/i.test(hay);
         const isYouTube = /you\s*tube|\bytb\b/i.test(hay);
+        const isNetflix = /net\s*flix/i.test(hay);
         const normalizedCategory = isGemini
           ? {
               categoryId: "cat_gemini",
@@ -227,7 +229,16 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
                       parentCategoryName: null,
                       categoryPath: ["YouTube"],
                     }
-                  : {};
+                  : isNetflix
+                    ? {
+                        categoryId: "cat_netflix",
+                        category: "Netflix",
+                        categoryName: "Netflix",
+                        parentCategoryId: null,
+                        parentCategoryName: null,
+                        categoryPath: ["Netflix"],
+                      }
+                    : {};
         const warrantySpec = parseWarrantySpec({
           productName: p.name || p.nameRaw,
           warrantyPolicy: p.warrantyPolicy,
