@@ -1475,3 +1475,21 @@ html[data-theme="light"] .admin-sidebar-btn.active .admin-sidebar-badge {
     font-size: 12px;
   }
 }
+
+/* Web Category Bar: wrap cleanly on Desktop so nothing gets cut off; smooth swipe on Mobile */
+.web-category-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+@media (max-width: 680px) {
+  .web-category-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+}

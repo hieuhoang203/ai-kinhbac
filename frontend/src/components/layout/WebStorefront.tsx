@@ -1129,7 +1129,7 @@ export function WebStorefront({
 
             {/* Category Filter Strip */}
             <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <div className="category-strip no-scrollbar">
+              <div className="web-category-bar no-scrollbar">
                 <button
                   type="button"
                   className={`cat-pill ${selectedCategory === "ALL" ? "active" : ""}`}
