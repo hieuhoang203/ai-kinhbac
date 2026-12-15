@@ -1680,10 +1680,21 @@ export function WebStorefront({
                     {formatVnd(wallet?.minWithdraw ?? 50_000)})
                   </h3>
 
-                  <div className="web-form-grid" style={{ alignItems: "start" }}>
+                  <div className="web-form-grid" style={{ alignItems: "stretch", gap: 16 }}>
                     {/* Left: Upload Bank QR */}
-                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700 }}>1. Mã QR ngân hàng nhận tiền</div>
+                    <div
+                      className="hero-stat-box"
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 12,
+                        padding: 16,
+                        height: "100%",
+                      }}
+                    >
+                      <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+                        1. Mã QR ngân hàng nhận tiền
+                      </div>
                       {wallet?.qrImageUrl ? (
                         <div
                           style={{
@@ -1704,10 +1715,11 @@ export function WebStorefront({
                       ) : (
                         <div
                           style={{
-                            padding: 14,
+                            padding: "12px 14px",
                             borderRadius: 10,
                             border: "1px dashed var(--border-strong)",
                             fontSize: 12.5,
+                            lineHeight: 1.5,
                             color: "var(--text-secondary)",
                           }}
                         >
@@ -1719,7 +1731,7 @@ export function WebStorefront({
                       <label
                         className="btn-secondary"
                         style={{
-                          height: 38,
+                          height: 40,
                           padding: "0 14px",
                           fontSize: 12.5,
                           width: "fit-content",
@@ -1745,11 +1757,12 @@ export function WebStorefront({
                         />
                       </label>
 
-                      <div className="field">
+                      <div className="field" style={{ marginTop: "auto" }}>
                         <label>Ghi chú ngân hàng (VD: MB Bank - 0966... - Tên chủ TK)</label>
-                        <div className="input-action-row">
+                        <div className="input-action-row" style={{ alignItems: "center" }}>
                           <input
                             type="text"
+                            style={{ height: 44 }}
                             placeholder="Ngân hàng - STK - Chủ tài khoản"
                             value={bankNoteInput}
                             onChange={(e) => setBankNoteInput(e.target.value)}
@@ -1757,7 +1770,12 @@ export function WebStorefront({
                           <button
                             type="button"
                             className="btn-secondary"
-                            style={{ height: 42, padding: "0 14px", fontSize: 12.5, whiteSpace: "nowrap" }}
+                            style={{
+                              height: 44,
+                              padding: "0 14px",
+                              fontSize: 12.5,
+                              whiteSpace: "nowrap",
+                            }}
                             disabled={isUploadingQr}
                             onClick={() => handleUploadBankQr(null)}
                           >
@@ -1768,12 +1786,23 @@ export function WebStorefront({
                     </div>
 
                     {/* Right: Withdraw Form */}
-                    <form onSubmit={handleRequestWithdraw} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700 }}>2. Gửi lệnh rút tiền</div>
+                    <form
+                      onSubmit={handleRequestWithdraw}
+                      className="hero-stat-box"
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 12,
+                        padding: 16,
+                        height: "100%",
+                      }}
+                    >
+                      <div style={{ fontSize: 13.5, fontWeight: 700 }}>2. Gửi lệnh rút tiền</div>
                       <div className="field">
                         <label>Số tiền muốn rút (VNĐ)</label>
                         <input
                           type="number"
+                          style={{ height: 44 }}
                           min={wallet?.minWithdraw ?? 50_000}
                           step={1000}
                           placeholder={`Tối thiểu ${(wallet?.minWithdraw ?? 50_000).toLocaleString("vi-VN")}`}
@@ -1781,9 +1810,18 @@ export function WebStorefront({
                           onChange={(e) => setWithdrawAmount(e.target.value)}
                         />
                       </div>
+
+                      {(wallet?.rewardBalance ?? 0) < (wallet?.minWithdraw ?? 50_000) && (
+                        <p style={{ fontSize: 12.5, color: "var(--text-muted)", lineHeight: 1.5 }}>
+                          Bạn cần tối thiểu {formatVnd(wallet?.minWithdraw ?? 50_000)} trong ví để
+                          tạo lệnh rút tiền.
+                        </p>
+                      )}
+
                       <button
                         type="submit"
                         className="btn-primary"
+                        style={{ height: 44, marginTop: "auto" }}
                         disabled={
                           isWithdrawing ||
                           !wallet?.qrImageUrl ||
@@ -1793,12 +1831,6 @@ export function WebStorefront({
                         <Wallet size={15} />{" "}
                         {isWithdrawing ? "Đang gửi yêu cầu..." : "Gửi yêu cầu rút tiền"}
                       </button>
-                      {(wallet?.rewardBalance ?? 0) < (wallet?.minWithdraw ?? 50_000) && (
-                        <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          Bạn cần tối thiểu {formatVnd(wallet?.minWithdraw ?? 50_000)} trong ví để
-                          tạo lệnh rút tiền.
-                        </p>
-                      )}
                     </form>
                   </div>
                 </div>
