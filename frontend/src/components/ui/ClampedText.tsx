@@ -38,8 +38,19 @@ export function ClampedText({ text, lines = 3, style }: ClampedTextProps) {
       };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <p ref={ref} style={{ whiteSpace: "pre-line", ...style, ...clampStyle }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0, maxWidth: "100%" }}>
+      <p
+        ref={ref}
+        style={{
+          whiteSpace: "pre-line",
+          overflowWrap: "anywhere",
+          wordBreak: "break-word",
+          minWidth: 0,
+          maxWidth: "100%",
+          ...style,
+          ...clampStyle,
+        }}
+      >
         {text}
       </p>
       {(overflowing || expanded) && (

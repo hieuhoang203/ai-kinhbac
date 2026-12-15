@@ -757,6 +757,8 @@ button {
 .sheet-body {
   padding: 18px 20px;
   overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -809,6 +811,9 @@ button {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .status-chip {

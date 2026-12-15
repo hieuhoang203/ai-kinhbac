@@ -110,7 +110,10 @@ export function AccountCredentialsBox({
           <pre
             style={{
               whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
               wordBreak: "break-word",
+              maxWidth: "100%",
+              overflowX: "hidden",
               fontSize: 12.5,
               lineHeight: 1.5,
               color: "var(--green-bright)",

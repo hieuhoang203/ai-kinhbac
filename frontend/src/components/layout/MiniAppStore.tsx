@@ -95,6 +95,30 @@ function formatWarranty(policy?: string | null, productName?: string | null): st
   return `BH ${spec.label}`;
 }
 
+function renderTextWithLinks(text: string) {
+  const parts = text.split(/(https?:\/\/[^\s]+)/g);
+  return parts.map((part, idx) =>
+    /^https?:\/\/[^\s]+$/i.test(part) ? (
+      <a
+        key={idx}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{
+          color: "var(--green-bright)",
+          textDecoration: "underline",
+          overflowWrap: "anywhere",
+          wordBreak: "break-all",
+        }}
+      >
+        {part}
+      </a>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  );
+}
+
 function formatDeliveryMode(mode?: string | null): string {
   if (!mode) return "Giao tự động";
   if (mode === "add_mail") return "Nâng cấp chính chủ";
@@ -2910,6 +2934,11 @@ export function MiniAppStore({
                     <div
                       style={{
                         whiteSpace: "pre-line",
+                        overflowWrap: "anywhere",
+                        wordBreak: "break-word",
+                        minWidth: 0,
+                        maxWidth: "100%",
+                        overflowX: "hidden",
                         fontSize: 13,
                         color: "var(--text-secondary)",
                         lineHeight: 1.55,
@@ -2919,7 +2948,7 @@ export function MiniAppStore({
                         border: "1px solid var(--border-subtle)",
                       }}
                     >
-                      {selectedProduct.description}
+                      {renderTextWithLinks(selectedProduct.description)}
                     </div>
                   )}
 
