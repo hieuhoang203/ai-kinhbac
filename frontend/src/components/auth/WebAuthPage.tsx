@@ -91,7 +91,7 @@ export function WebAuthPage({ initialMode }: WebAuthPageProps) {
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/logo-ai-kinh-bac.jpg"
+              src="/logo-aikinhbac.webp"
               alt="AI Kinh Bắc Store"
               width={46}
               height={46}

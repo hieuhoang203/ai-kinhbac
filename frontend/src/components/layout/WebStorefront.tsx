@@ -911,7 +911,7 @@ export function WebStorefront({
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/logo-ai-kinh-bac.jpg"
+              src="/logo-aikinhbac.webp"
               alt="AI Kinh Bắc Store"
               width={38}
               height={38}
