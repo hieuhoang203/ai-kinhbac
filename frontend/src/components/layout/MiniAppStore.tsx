@@ -168,6 +168,15 @@ export function MiniAppStore({
   const [selectedProduct, setSelectedProduct] = useState<SourceProduct | null>(null);
   const [orderQty, setOrderQty] = useState(1);
   const [customerEmail, setCustomerEmail] = useState("");
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    discountAmount: number;
+    finalAmount: number;
+    message: string;
+  } | null>(null);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
   const [isOrdering, setIsOrdering] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [paymentSession, setPaymentSession] = useState<PayOsPaymentSession | null>(null);
@@ -655,10 +664,59 @@ export function MiniAppStore({
     setSelectedProduct(product);
     setOrderQty(1);
     setCustomerEmail("");
+    setCouponInput("");
+    setAppliedCoupon(null);
+    setCouponError(null);
     setOrderError(null);
     setPaymentSession(null);
     setPaymentStatus("PENDING");
     setOrderResult(null);
+  };
+
+  useEffect(() => {
+    setAppliedCoupon(null);
+    setCouponError(null);
+  }, [orderQty, selectedProduct?.id]);
+
+  const handleApplyCoupon = async () => {
+    if (!selectedProduct || !couponInput.trim()) return;
+    setCouponError(null);
+    setIsApplyingCoupon(true);
+    try {
+      const res = await fetch("/api/coupons/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: couponInput.trim(),
+          productId: selectedProduct.id,
+          quantity: orderQty,
+          telegramUserId: user?.id,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        valid?: boolean;
+        code?: string;
+        discountAmount?: number;
+        finalAmount?: number;
+        message?: string;
+      } | null;
+      if (res.ok && json?.valid && json.code) {
+        setAppliedCoupon({
+          code: json.code,
+          discountAmount: Number(json.discountAmount || 0),
+          finalAmount: Number(json.finalAmount || selectedProduct.price * orderQty),
+          message: json.message || `Đã áp dụng mã ${json.code}`,
+        });
+        showToast(json.message || `Đã áp dụng mã ${json.code}!`);
+      } else {
+        setAppliedCoupon(null);
+        setCouponError(json?.message || "Mã giảm giá không hợp lệ");
+      }
+    } catch {
+      setCouponError("Không thể kiểm tra mã giảm giá lúc này");
+    } finally {
+      setIsApplyingCoupon(false);
+    }
   };
 
   const needsAccountInput = (p: SourceProduct) =>
@@ -686,6 +744,7 @@ export function MiniAppStore({
       const encryptedBody = await encryptPayload({
         productId: selectedProduct.id,
         quantity: orderQty,
+        couponCode: appliedCoupon?.code,
         customerEmail: customerEmail.trim() || undefined,
         telegramUserId: user?.id,
         telegramUsername: user?.username,
@@ -2988,6 +3047,66 @@ export function MiniAppStore({
                     </div>
                   </div>
 
+                  {/* Coupon Input */}
+                  <div className="field">
+                    <label>Mã giảm giá (nếu có)</label>
+                    {appliedCoupon ? (
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          padding: "9px 12px",
+                          borderRadius: 10,
+                          background: "rgba(0, 230, 118, 0.1)",
+                          border: "1px solid var(--border-strong)",
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <span style={{ color: "var(--green-neon)", fontWeight: 700 }}>
+                          ✓ {appliedCoupon.code} (-{formatVnd(appliedCoupon.discountAmount)})
+                        </span>
+                        <button
+                          type="button"
+                          style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 700 }}
+                          onClick={() => {
+                            setAppliedCoupon(null);
+                            setCouponInput("");
+                            setCouponError(null);
+                          }}
+                        >
+                          Gỡ mã
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <input
+                          type="text"
+                          style={{ height: 40, flex: 1, textTransform: "uppercase" }}
+                          placeholder="Nhập mã (VD: NEW5K)"
+                          value={couponInput}
+                          onChange={(e) => {
+                            setCouponInput(e.target.value.toUpperCase());
+                            setCouponError(null);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ height: 40, padding: "0 14px", fontSize: 12.5, whiteSpace: "nowrap" }}
+                          disabled={isApplyingCoupon || !couponInput.trim()}
+                          onClick={handleApplyCoupon}
+                        >
+                          {isApplyingCoupon ? "..." : "Áp dụng"}
+                        </button>
+                      </div>
+                    )}
+                    {couponError && (
+                      <span style={{ fontSize: 11.5, color: "#fca5a5" }}>{couponError}</span>
+                    )}
+                  </div>
+
                   {/* Account / Email input for upgrade products */}
                   {needsAccountInput(selectedProduct) && (
                     <div className="field">
@@ -3059,7 +3178,9 @@ export function MiniAppStore({
                   <QrCode size={18} />
                   {isOrdering
                     ? "Đang tạo mã VietQR..."
-                    : `Thanh toán VietQR • ${formatVnd(selectedProduct.price * orderQty)}`}
+                    : appliedCoupon
+                      ? `Thanh toán VietQR • ${formatVnd(appliedCoupon.finalAmount)}`
+                      : `Thanh toán VietQR • ${formatVnd(selectedProduct.price * orderQty)}`}
                 </button>
               )}
             </div>

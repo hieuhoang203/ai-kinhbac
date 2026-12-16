@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRawCatalogCached } from "@/lib/catalog-cache";
+import { evaluateCouponForOrder } from "@/lib/coupons";
 import { encryptPayload, parseEncryptedOrPlainJson } from "@/lib/payload-crypto";
 import {
   createPayOsPayment,
@@ -53,8 +54,42 @@ export async function POST(req: NextRequest) {
 
     const costUnitPrice = Number(product.price);
     const sellingUnitPrice = calculateSellingPrice(product.id, costUnitPrice, pricingConfig);
-    const authoritativeAmount = sellingUnitPrice * quantity;
+    const subtotalAmount = sellingUnitPrice * quantity;
     const totalCost = costUnitPrice * quantity;
+
+    const webUser = getWebSessionUser(req);
+    const rawBuyerEmail = body?.buyerEmail ? String(body.buyerEmail).trim().toLowerCase() : "";
+    const effectiveBuyerEmail = webUser?.email || rawBuyerEmail || undefined;
+    const effectiveCustomerName =
+      (body?.customerFullName ? String(body.customerFullName).trim() : "") ||
+      webUser?.fullName ||
+      effectiveBuyerEmail ||
+      undefined;
+
+    // Authoritative server-side coupon evaluation with Anti-Loss Guard
+    let authoritativeAmount = subtotalAmount;
+    let appliedCouponCode: string | undefined;
+    let discountAmount = 0;
+    const rawCoupon = body?.couponCode ? String(body.couponCode).trim() : "";
+    if (rawCoupon) {
+      const evalRes = await evaluateCouponForOrder({
+        rawCode: rawCoupon,
+        subtotal: subtotalAmount,
+        totalCost,
+        telegramUserId: body?.telegramUserId ? Number(body.telegramUserId) : undefined,
+        webUserId: webUser?.id,
+        buyerEmail: effectiveBuyerEmail,
+      });
+      if (!evalRes.valid) {
+        return NextResponse.json(
+          { success: false, message: evalRes.message },
+          { status: 400 }
+        );
+      }
+      authoritativeAmount = evalRes.finalAmount;
+      appliedCouponCode = evalRes.code;
+      discountAmount = evalRes.discountAmount;
+    }
 
     // Layer 1: Check Altivox wallet balance BEFORE creating QR so customers never pay into an empty source wallet
     if (totalCost > 0) {
@@ -66,7 +101,7 @@ export async function POST(req: NextRequest) {
           quantity,
           totalCost,
           currentBalance: balInfo.balance,
-          customerName: body?.customerFullName ? String(body.customerFullName) : undefined,
+          customerName: effectiveCustomerName,
           telegramUsername: body?.telegramUsername ? String(body.telegramUsername) : undefined,
           telegramUserId: body?.telegramUserId ? Number(body.telegramUserId) : undefined,
         });
@@ -81,15 +116,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const webUser = getWebSessionUser(req);
-    const rawBuyerEmail = body?.buyerEmail ? String(body.buyerEmail).trim().toLowerCase() : "";
-    const effectiveBuyerEmail = webUser?.email || rawBuyerEmail || undefined;
-    const effectiveCustomerName =
-      (body?.customerFullName ? String(body.customerFullName).trim() : "") ||
-      webUser?.fullName ||
-      effectiveBuyerEmail ||
-      undefined;
-
     const result = await createPayOsPayment({
       productId: product.id,
       productName: product.name,
@@ -97,6 +123,8 @@ export async function POST(req: NextRequest) {
       costUnitPrice,
       sellingUnitPrice,
       amount: authoritativeAmount,
+      couponCode: appliedCouponCode,
+      discountAmount,
       warrantyPolicy: product.warrantyPolicy,
       durationType: product.durationType,
       warrantyDays: product.warrantyDays ?? undefined,

@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowLeft,
+  BarChart3,
   Bell,
   CalendarDays,
   CheckCircle2,
@@ -35,6 +36,7 @@ import { formatVnd } from "@/lib/format";
 import { Pagination } from "@/components/ui/Pagination";
 import { ClampedText } from "@/components/ui/ClampedText";
 import { AccountCredentialsBox } from "@/components/ui/AccountCredentialsBox";
+import { AdminAnalyticsDashboard } from "@/components/admin/AdminAnalyticsDashboard";
 
 const ADMIN_PAGE_SIZE = 5;
 const CUSTOMERS_QR_PAGE_SIZE = 6;
@@ -105,13 +107,15 @@ function warrantyStatusMeta(status: string): { label: string; tone: ChipTone } {
 }
 
 type AdminTab =
+  | "dashboard"
   | "pricing"
   | "categories"
   | "orders"
   | "transactions"
   | "source-logs"
   | "notifications"
-  | "withdrawals";
+  | "withdrawals"
+  | "coupons";
 
 interface AdminCategoryRow {
   id: number;
@@ -286,7 +290,7 @@ export default function AdminPricingPage() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<AdminTab>("pricing");
+  const [activeTab, setActiveTab] = useState<AdminTab>("dashboard");
 
   // Pricing state
   const [products, setProducts] = useState<AdminPricingProduct[]>([]);
@@ -332,6 +336,38 @@ export default function AdminPricingPage() {
   const [restockPriceVnd, setRestockPriceVnd] = useState("");
   const [broadcastToTelegram, setBroadcastToTelegram] = useState(false);
   const [isCreatingNotif, setIsCreatingNotif] = useState(false);
+
+  // Coupons state
+  const [coupons, setCoupons] = useState<
+    Array<{
+      id: number;
+      code: string;
+      description: string | null;
+      discount_type: "FIXED" | "PERCENT";
+      discount_value: string | number;
+      max_discount_amount: string | number | null;
+      min_order_amount: string | number;
+      max_uses: number | null;
+      used_count: number;
+      per_user_limit: number;
+      first_order_only: boolean;
+      expires_at: string | null;
+      is_active: boolean;
+      created_at: string;
+    }>
+  >([]);
+  const [couponPage, setCouponPage] = useState(1);
+  const [newCouponCode, setNewCouponCode] = useState("");
+  const [newCouponType, setNewCouponType] = useState<"FIXED" | "PERCENT">("FIXED");
+  const [newCouponValue, setNewCouponValue] = useState("5000");
+  const [newCouponMaxDiscount, setNewCouponMaxDiscount] = useState("10000");
+  const [newCouponMinOrder, setNewCouponMinOrder] = useState("50000");
+  const [newCouponMaxUses, setNewCouponMaxUses] = useState("100");
+  const [newCouponPerUser, setNewCouponPerUser] = useState("1");
+  const [newCouponFirstOnly, setNewCouponFirstOnly] = useState(true);
+  const [newCouponExpires, setNewCouponExpires] = useState("");
+  const [newCouponDesc, setNewCouponDesc] = useState("");
+  const [isCreatingCoupon, setIsCreatingCoupon] = useState(false);
 
   // Withdrawals & Customer QR state
   const [withdrawals, setWithdrawals] = useState<AdminWithdrawalRow[]>([]);
@@ -671,6 +707,120 @@ export default function AdminPricingPage() {
       loadAltivoxCategories();
     }
   }, [authenticated, activeTab, loadAltivoxCategories]);
+
+  const loadCoupons = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/coupons", {
+        cache: "no-store",
+        headers: getAuthHeaders(),
+      });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        coupons?: typeof coupons;
+      } | null;
+      if (res.ok && json?.success && Array.isArray(json.coupons)) {
+        setCoupons(json.coupons);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
+  const handleCreateCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCouponCode.trim()) {
+      showToast("Vui lòng nhập mã giảm giá (vd: NEW5K)");
+      return;
+    }
+    setIsCreatingCoupon(true);
+    try {
+      const res = await fetch("/api/admin/coupons", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          code: newCouponCode.trim(),
+          description: newCouponDesc.trim() || undefined,
+          discountType: newCouponType,
+          discountValue: Number(newCouponValue || 0),
+          maxDiscountAmount:
+            newCouponType === "PERCENT" ? Number(newCouponMaxDiscount || 0) : null,
+          minOrderAmount: Number(newCouponMinOrder || 0),
+          maxUses: newCouponMaxUses.trim() ? Number(newCouponMaxUses) : null,
+          perUserLimit: Number(newCouponPerUser || 1),
+          firstOrderOnly: newCouponFirstOnly,
+          expiresAt: newCouponExpires.trim() || null,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        message?: string;
+      } | null;
+      if (res.ok && json?.success) {
+        showToast(json.message || "Đã tạo mã giảm giá!");
+        setNewCouponCode("");
+        setNewCouponDesc("");
+        await loadCoupons();
+      } else {
+        showToast(json?.message || "Không thể tạo mã giảm giá");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi tạo mã giảm giá");
+    } finally {
+      setIsCreatingCoupon(false);
+    }
+  };
+
+  const handleToggleCoupon = async (id: number, currentActive: boolean) => {
+    try {
+      const res = await fetch("/api/admin/coupons", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({ id, isActive: !currentActive }),
+      });
+      if (res.ok) {
+        setCoupons((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, is_active: !currentActive } : c))
+        );
+        showToast(!currentActive ? "Đã bật mã giảm giá" : "Đã tạm khóa mã giảm giá");
+      }
+    } catch {
+      showToast("Không thể cập nhật trạng thái mã");
+    }
+  };
+
+  const handleDeleteCoupon = async (id: number, code: string) => {
+    if (typeof window !== "undefined" && !window.confirm(`Xóa mã giảm giá "${code}"?`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/admin/coupons?id=${id}`, {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        setCoupons((prev) => prev.filter((c) => c.id !== id));
+        showToast(`Đã xóa mã ${code}`);
+      }
+    } catch {
+      showToast("Không thể xóa mã giảm giá");
+    }
+  };
+
+  useEffect(() => {
+    if (authenticated && activeTab === "coupons") {
+      loadCoupons();
+    }
+  }, [authenticated, activeTab, loadCoupons]);
 
   useEffect(() => {
     if (authenticated && activeTab === "source-logs") {
@@ -1582,6 +1732,19 @@ export default function AdminPricingPage() {
           {/* Vertical sidebar (desktop) */}
           <aside className="admin-sidebar">
             <div className="admin-sidebar-group">
+              <div className="admin-sidebar-group-title">Tổng quan</div>
+              <button
+                className={`admin-sidebar-btn ${activeTab === "dashboard" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab("dashboard");
+                  setSearchQuery("");
+                }}
+              >
+                <BarChart3 size={16} /> Dashboard
+              </button>
+            </div>
+
+            <div className="admin-sidebar-group">
               <div className="admin-sidebar-group-title">Sản phẩm</div>
               <button
                 className={`admin-sidebar-btn ${activeTab === "pricing" ? "active" : ""}`}
@@ -1641,6 +1804,18 @@ export default function AdminPricingPage() {
                 <Shield size={16} /> API Nguồn
               </button>
               <button
+                className={`admin-sidebar-btn ${activeTab === "coupons" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab("coupons");
+                  setSearchQuery("");
+                }}
+              >
+                <Tag size={16} /> Mã giảm giá
+                <span className="admin-sidebar-badge">
+                  {coupons.filter((c) => c.is_active).length}
+                </span>
+              </button>
+              <button
                 className={`admin-sidebar-btn ${activeTab === "notifications" ? "active" : ""}`}
                 onClick={() => {
                   setActiveTab("notifications");
@@ -1670,14 +1845,15 @@ export default function AdminPricingPage() {
           </aside>
 
           <div className="admin-main-col">
-            {/* Top KPI Summary */}
-            <section
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-                gap: 12,
-              }}
-            >
+            {/* Top KPI Summary (shown on operational tabs; Dashboard has its own richer KPI bar) */}
+            {activeTab !== "dashboard" && (
+              <section
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                  gap: 12,
+                }}
+              >
               <div className="panel-card" style={{ gap: 4 }}>
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Tổng đơn hàng</span>
                 <strong style={{ fontSize: 22 }}>
@@ -1693,7 +1869,7 @@ export default function AdminPricingPage() {
                   {formatVnd(Number(summary?.total_revenue ?? 0))}
                 </strong>
                 <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                  Thu qua payOS VietQR
+                  Thu qua SePay VietQR
                 </span>
               </div>
               <div className="panel-card" style={{ gap: 4 }}>
@@ -1719,10 +1895,21 @@ export default function AdminPricingPage() {
                   Chênh lệch giá bán - giá gốc
                 </span>
               </div>
-            </section>
+              </section>
+            )}
 
             {/* Mobile horizontal tabs (compact fallback under 1024px) */}
             <div className="admin-mobile-tabs no-scrollbar">
+              <button
+                className={`cat-pill ${activeTab === "dashboard" ? "active" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={() => {
+                  setActiveTab("dashboard");
+                  setSearchQuery("");
+                }}
+              >
+                <BarChart3 size={14} /> Dashboard
+              </button>
               <button
                 className={`cat-pill ${activeTab === "pricing" ? "active" : ""}`}
                 style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
@@ -1774,6 +1961,16 @@ export default function AdminPricingPage() {
                 <Shield size={14} /> API Nguồn
               </button>
               <button
+                className={`cat-pill ${activeTab === "coupons" ? "active" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={() => {
+                  setActiveTab("coupons");
+                  setSearchQuery("");
+                }}
+              >
+                <Tag size={14} /> Mã giảm giá
+              </button>
+              <button
                 className={`cat-pill ${activeTab === "notifications" ? "active" : ""}`}
                 style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
                 onClick={() => {
@@ -1796,25 +1993,41 @@ export default function AdminPricingPage() {
               </button>
             </div>
 
-            {/* Search */}
-            <div className="search-wrap">
-          <Search size={18} className="search-icon" />
-          <input
-            type="text"
-            className="search-input"
-            placeholder={
-              activeTab === "pricing"
-                ? "Tìm sản phẩm để chỉnh giá bán riêng..."
-                : activeTab === "orders"
-                  ? "Tìm theo mã đơn, mã nguồn, tên sản phẩm, @username..."
-                  : activeTab === "source-logs"
-                    ? "Lọc log sẽ dùng bộ lọc nguồn phía trên (không cần nhập)"
-                    : "Tìm theo nội dung AI_KinhBAC, mã payOS, trạng thái..."
-            }
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </div>
+            {/* Search (hidden on Dashboard tab for clean executive layout) */}
+            {activeTab !== "dashboard" && (
+              <div className="search-wrap">
+                <Search size={18} className="search-icon" />
+                <input
+                  type="text"
+                  className="search-input"
+                  placeholder={
+                    activeTab === "pricing"
+                      ? "Tìm sản phẩm để chỉnh giá bán riêng..."
+                      : activeTab === "orders"
+                        ? "Tìm theo mã đơn, mã nguồn, tên sản phẩm, @username..."
+                        : activeTab === "coupons"
+                          ? "Tìm mã giảm giá..."
+                          : activeTab === "source-logs"
+                            ? "Lọc log theo bộ lọc phía trên..."
+                            : "Tìm theo nội dung AIKB, mã đơn, trạng thái..."
+                  }
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+            )}
+
+            {activeTab === "dashboard" && (
+              <AdminAnalyticsDashboard
+                getAuthHeaders={getAuthHeaders}
+                onUnauthorized={() => setAuthenticated(false)}
+                onJumpToFailedOrders={() => {
+                  setActiveTab("orders");
+                  setOrderStatusFilter("FAILED");
+                  setOrderPage(1);
+                }}
+              />
+            )}
 
         {loadError && (
           <div
@@ -4092,6 +4305,268 @@ export default function AdminPricingPage() {
                 }
               }}
             />
+          </section>
+        )}
+
+        {/* TAB: COUPONS (MÃ GIẢM GIÁ — ANTI-LOSS PROTECTED) */}
+        {activeTab === "coupons" && (
+          <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <form className="panel-card" onSubmit={handleCreateCoupon} style={{ gap: 14 }}>
+              <div>
+                <h2 style={{ fontSize: 16, fontWeight: 800 }}>
+                  Tạo Mã Giảm Giá (Có khóa chống bán lỗ tự động)
+                </h2>
+                <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 3 }}>
+                  Khuyến nghị dùng <strong>Giảm tiền trực tiếp</strong> (vd: giảm 5.000₫ cho đơn từ
+                  50.000₫). Hệ thống luôn tự bảo vệ biên lãi — không bao giờ giảm dưới giá vốn.
+                </p>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                  gap: 12,
+                }}
+              >
+                <div className="field">
+                  <label>Mã giảm giá *</label>
+                  <input
+                    type="text"
+                    placeholder="VD: NEW5K, AIKB10K"
+                    value={newCouponCode}
+                    onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())}
+                  />
+                </div>
+                <div className="field">
+                  <label>Kiểu giảm</label>
+                  <select
+                    className="ui-select"
+                    value={newCouponType}
+                    onChange={(e) => setNewCouponType(e.target.value as "FIXED" | "PERCENT")}
+                  >
+                    <option value="FIXED">Giảm tiền trực tiếp (Khuyên dùng)</option>
+                    <option value="PERCENT">Giảm theo % (bắt buộc trần tối đa)</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>{newCouponType === "FIXED" ? "Số tiền giảm (VNĐ) *" : "Phần trăm giảm (%) *"}</label>
+                  <input
+                    type="number"
+                    min={newCouponType === "FIXED" ? 1000 : 1}
+                    max={newCouponType === "FIXED" ? 500000 : 50}
+                    step={newCouponType === "FIXED" ? 1000 : 1}
+                    value={newCouponValue}
+                    onChange={(e) => setNewCouponValue(e.target.value)}
+                  />
+                </div>
+                {newCouponType === "PERCENT" && (
+                  <div className="field">
+                    <label>Trần giảm tối đa (VNĐ) *</label>
+                    <input
+                      type="number"
+                      min={1000}
+                      step={1000}
+                      value={newCouponMaxDiscount}
+                      onChange={(e) => setNewCouponMaxDiscount(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div className="field">
+                  <label>Đơn tối thiểu (VNĐ)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={5000}
+                    value={newCouponMinOrder}
+                    onChange={(e) => setNewCouponMinOrder(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Tổng lượt dùng (trống = không giới hạn)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="VD: 100"
+                    value={newCouponMaxUses}
+                    onChange={(e) => setNewCouponMaxUses(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Lượt tối đa / mỗi khách</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={newCouponPerUser}
+                    onChange={(e) => setNewCouponPerUser(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Hạn sử dụng (tùy chọn)</label>
+                  <input
+                    type="datetime-local"
+                    value={newCouponExpires}
+                    onChange={(e) => setNewCouponExpires(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 12,
+                }}
+              >
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontSize: 13,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={newCouponFirstOnly}
+                    onChange={(e) => setNewCouponFirstOnly(e.target.checked)}
+                    style={{ width: 16, height: 16, accentColor: "var(--green-primary)" }}
+                  />
+                  Chỉ áp dụng cho đơn đầu tiên (khách mới)
+                </label>
+
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  style={{ width: "auto", height: 42, padding: "0 20px" }}
+                  disabled={isCreatingCoupon}
+                >
+                  <Plus size={15} /> {isCreatingCoupon ? "Đang tạo..." : "Tạo mã giảm giá"}
+                </button>
+              </div>
+            </form>
+
+            {/* Coupon List */}
+            {(() => {
+              const q = searchQuery.trim().toLowerCase();
+              const filteredCoupons = coupons.filter(
+                (c) =>
+                  !q ||
+                  c.code.toLowerCase().includes(q) ||
+                  (c.description || "").toLowerCase().includes(q)
+              );
+              const totalPages = Math.max(1, Math.ceil(filteredCoupons.length / ADMIN_PAGE_SIZE));
+              const safePage = Math.min(couponPage, totalPages);
+              const paged = filteredCoupons.slice(
+                (safePage - 1) * ADMIN_PAGE_SIZE,
+                safePage * ADMIN_PAGE_SIZE
+              );
+
+              if (filteredCoupons.length === 0) {
+                return (
+                  <div className="panel-card" style={{ textAlign: "center", padding: 36 }}>
+                    <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>
+                      Chưa có mã giảm giá nào. Hãy tạo mã đầu tiên (vd: <strong>NEW5K</strong> giảm
+                      5.000₫ cho đơn từ 50.000₫)!
+                    </p>
+                  </div>
+                );
+              }
+
+              return (
+                <>
+                  <div className="admin-cat-list">
+                    <div className="admin-cat-head">
+                      <span>Mã &amp; Điều kiện</span>
+                      <span>Lượt dùng &amp; Hạn</span>
+                      <span style={{ textAlign: "right" }}>Thao tác</span>
+                    </div>
+                    {paged.map((c) => {
+                      const discountText =
+                        c.discount_type === "PERCENT"
+                          ? `Giảm ${c.discount_value}% (tối đa ${formatVnd(Number(c.max_discount_amount || 0))})`
+                          : `Giảm ${formatVnd(Number(c.discount_value))}`;
+                      return (
+                        <div
+                          key={c.id}
+                          className="admin-cat-row"
+                          style={{ opacity: c.is_active ? 1 : 0.65 }}
+                        >
+                          <div>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <strong style={{ fontSize: 14.5, color: "var(--green-neon)" }}>
+                                {c.code}
+                              </strong>
+                              <span className="status-chip" style={{ fontSize: 11 }}>
+                                {discountText}
+                              </span>
+                              {c.first_order_only && (
+                                <span className="status-chip tone-info" style={{ fontSize: 10.5 }}>
+                                  Khách mới
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 3 }}>
+                              Đơn tối thiểu: {formatVnd(Number(c.min_order_amount || 0))} • Tối đa{" "}
+                              {c.per_user_limit} lần/khách
+                            </div>
+                          </div>
+
+                          <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                            <div>
+                              Đã dùng:{" "}
+                              <strong style={{ color: "var(--text-primary)" }}>
+                                {c.used_count}
+                                {c.max_uses != null ? ` / ${c.max_uses}` : " (∞)"}
+                              </strong>
+                            </div>
+                            <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
+                              {c.expires_at ? `Hạn: ${formatDateTime(c.expires_at)}` : "Không giới hạn ngày"}
+                            </div>
+                          </div>
+
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "flex-end",
+                              gap: 10,
+                            }}
+                          >
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={c.is_active}
+                              className={`ui-switch ${c.is_active ? "on" : ""}`}
+                              onClick={() => handleToggleCoupon(c.id, c.is_active)}
+                            />
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 32, height: 32, color: "#f87171" }}
+                              title="Xóa mã"
+                              onClick={() => handleDeleteCoupon(c.id, c.code)}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <Pagination
+                    page={safePage}
+                    pageSize={ADMIN_PAGE_SIZE}
+                    totalItems={filteredCoupons.length}
+                    unitLabel="mã giảm giá"
+                    onPageChange={setCouponPage}
+                  />
+                </>
+              );
+            })()}
           </section>
         )}
           </div>

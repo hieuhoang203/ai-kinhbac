@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { EventEmitter } from "events";
+import { ensureCouponsSchema, incrementCouponUsage } from "@/lib/coupons";
 import { dbQuery } from "@/lib/db";
 import { appendOrderToGoogleSheet } from "@/lib/google-sheets-sync";
 import { isRedisConfigured, redisGetJson, redisSetJson, redisSetNx } from "@/lib/redis";
@@ -439,6 +440,8 @@ export async function createPayOsPayment(input: {
   costUnitPrice: number;
   sellingUnitPrice: number;
   amount: number;
+  couponCode?: string;
+  discountAmount?: number;
   warrantyPolicy?: string | null;
   durationType?: string | null;
   warrantyDays?: number;
@@ -497,6 +500,9 @@ export async function createPayOsPayment(input: {
   try {
     if (input.webUserId || input.buyerEmail) {
       await ensureWebUserSchema();
+    }
+    if (input.couponCode) {
+      await ensureCouponsSchema();
     }
     if (input.telegramUserId) {
       await dbQuery(
@@ -575,6 +581,15 @@ export async function createPayOsPayment(input: {
           sheetMonth,
         ]
       );
+    }
+
+    if (input.couponCode && (input.discountAmount ?? 0) > 0) {
+      await dbQuery(
+        `UPDATE orders
+         SET coupon_code = $2, discount_amount = $3
+         WHERE payos_order_code = $1`,
+        [orderCode, input.couponCode, Math.round(input.discountAmount ?? 0)]
+      ).catch(() => {});
     }
 
     await dbQuery(
@@ -955,9 +970,20 @@ export async function fulfillAltivoxOrderOnce(
           );
         }
 
-        // Credit Web user stats & Web referral reward if this order belongs to a Web account
+        // Credit Web user stats, Web referral reward, and coupon usage counter
         if (ok) {
           postTasks.push(creditWebUserOrderAndReferral(row.id, Number(row.total_amount)));
+          postTasks.push(
+            (async () => {
+              const cRes = await dbQuery<{ coupon_code: string | null }>(
+                `SELECT coupon_code FROM orders WHERE id = $1 LIMIT 1`,
+                [row.id]
+              ).catch(() => null);
+              if (cRes?.rows[0]?.coupon_code) {
+                await incrementCouponUsage(cRes.rows[0].coupon_code);
+              }
+            })()
+          );
         }
 
         // Admin Telegram: includes credentials + Altivox source wallet balance
