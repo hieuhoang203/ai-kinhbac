@@ -30,6 +30,7 @@ import {
   Upload,
   Users,
   Wallet,
+  X,
   XCircle,
 } from "lucide-react";
 import { formatVnd } from "@/lib/format";
@@ -367,6 +368,9 @@ export default function AdminPricingPage() {
   const [newCouponFirstOnly, setNewCouponFirstOnly] = useState(true);
   const [newCouponNotifyInApp, setNewCouponNotifyInApp] = useState(true);
   const [newCouponBroadcastTelegram, setNewCouponBroadcastTelegram] = useState(false);
+  const [isCouponModalOpen, setIsCouponModalOpen] = useState(false);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
   const [newCouponExpires, setNewCouponExpires] = useState("");
   const [newCouponDesc, setNewCouponDesc] = useState("");
   const [isCreatingCoupon, setIsCreatingCoupon] = useState(false);
@@ -771,6 +775,7 @@ export default function AdminPricingPage() {
         showToast(json.message || "Đã tạo mã giảm giá!");
         setNewCouponCode("");
         setNewCouponDesc("");
+        setIsCouponModalOpen(false);
         await loadCoupons();
         if (json.notificationCreated) {
           const nRes = await fetch("/api/admin/notifications", {
@@ -1046,6 +1051,7 @@ export default function AdminPricingPage() {
       setNewCatName("");
       setNewCatDesc("");
       setNewCatSort("50");
+      setIsCategoryModalOpen(false);
       showToast("Đã thêm loại sản phẩm mới!");
       await loadAllAdminData();
     } catch {
@@ -1284,6 +1290,7 @@ export default function AdminPricingPage() {
       setRestockStockQty("");
       setRestockPriceVnd("");
       setBroadcastToTelegram(false);
+      setIsNotifModalOpen(false);
       showToast(
         json.broadcast
           ? `Đã đăng thông báo & gửi Telegram tới ${json.broadcast.sent}/${json.broadcast.total} khách!`
@@ -2751,67 +2758,212 @@ export default function AdminPricingPage() {
               )}
             </div>
 
-            {/* Create new category form */}
-            <form
+            {/* Compact Header Bar + Create Category Modal */}
+            <div
               className="panel-card"
-              onSubmit={handleCreateCategory}
-              style={{ gap: 12 }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 12,
+                padding: "16px 18px",
+              }}
             >
-              <div>
-                <h2 style={{ fontSize: 16, fontWeight: 800 }}>
-                  Quản lý Loại sản phẩm &amp; Ảnh kế thừa
-                </h2>
-                <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 3 }}>
-                  Upload <strong>1 ảnh duy nhất</strong> cho mỗi loại (CapCut, Canva, YouTube, Spotify...) — toàn bộ sản phẩm thuộc loại đó sẽ tự động kế thừa ảnh này, không cần up lặp lại nhiều lần.
-                </p>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    background: "rgba(34, 197, 94, 0.14)",
+                    border: "1px solid rgba(34, 197, 94, 0.3)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "var(--green-bright)",
+                    flexShrink: 0,
+                  }}
+                >
+                  <FolderKanban size={19} />
+                </div>
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+                      Quản lý Loại sản phẩm &amp; Ảnh kế thừa
+                    </h2>
+                    <span className="pill-tag" style={{ fontSize: 11 }}>
+                      {categories.length} danh mục
+                    </span>
+                  </div>
+                  <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 3 }}>
+                    Upload 1 ảnh duy nhất cho mỗi loại — toàn bộ sản phẩm thuộc loại đó tự động kế thừa ảnh.
+                  </p>
+                </div>
               </div>
 
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ width: "auto", height: 40, padding: "0 18px", fontSize: 13.5 }}
+                onClick={() => setIsCategoryModalOpen(true)}
+              >
+                <Plus size={16} /> Thêm loại sản phẩm
+              </button>
+            </div>
+
+            {isCategoryModalOpen && (
               <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-                  gap: 10,
-                  alignItems: "end",
+                className="web-modal-backdrop"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget && !isCreatingCat) {
+                    setIsCategoryModalOpen(false);
+                  }
                 }}
               >
-                <div className="field">
-                  <label>Tên loại sản phẩm mới</label>
-                  <input
-                    type="text"
-                    placeholder="VD: ChatGPT, Claude, Figma..."
-                    value={newCatName}
-                    onChange={(e) => setNewCatName(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Mô tả ngắn (hiển thị trên thẻ danh mục)</label>
-                  <input
-                    type="text"
-                    placeholder="VD: Tài khoản bản quyền chính hãng..."
-                    value={newCatDesc}
-                    onChange={(e) => setNewCatDesc(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Thứ tự hiển thị</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={5}
-                    value={newCatSort}
-                    onChange={(e) => setNewCatSort(e.target.value)}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={isCreatingCat}
-                  style={{ height: 42 }}
+                <form
+                  onSubmit={handleCreateCategory}
+                  style={{
+                    width: "100%",
+                    maxWidth: 500,
+                    maxHeight: "90vh",
+                    overflowY: "auto",
+                    background: "linear-gradient(180deg, #0f1914 0%, #0a120e 100%)",
+                    border: "1px solid rgba(34, 197, 94, 0.28)",
+                    borderRadius: 20,
+                    boxShadow: "0 24px 64px rgba(0, 0, 0, 0.72)",
+                    padding: "20px 22px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 16,
+                  }}
                 >
-                  <Plus size={16} /> {isCreatingCat ? "Đang thêm..." : "Thêm loại"}
-                </button>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      paddingBottom: 12,
+                      borderBottom: "1px solid rgba(255,255,255,0.08)",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <div
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 10,
+                          background: "rgba(34, 197, 94, 0.16)",
+                          border: "1px solid rgba(34, 197, 94, 0.3)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          color: "var(--green-bright)",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <FolderKanban size={17} />
+                      </div>
+                      <div>
+                        <h3 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+                          Thêm Loại Sản Phẩm Mới
+                        </h3>
+                        <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                          Sau khi tạo có thể upload ảnh bìa dùng chung cho cả danh mục
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => !isCreatingCat && setIsCategoryModalOpen(false)}
+                      aria-label="Đóng"
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 10,
+                        border: "1px solid rgba(255,255,255,0.1)",
+                        background: "rgba(255,255,255,0.04)",
+                        color: "var(--text-secondary)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "2fr 1fr",
+                      gap: 12,
+                    }}
+                  >
+                    <div className="field">
+                      <label>Tên loại sản phẩm *</label>
+                      <input
+                        type="text"
+                        placeholder="VD: ChatGPT, Claude, Figma..."
+                        value={newCatName}
+                        onChange={(e) => setNewCatName(e.target.value)}
+                        autoFocus
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Thứ tự hiển thị</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={5}
+                        value={newCatSort}
+                        onChange={(e) => setNewCatSort(e.target.value)}
+                      />
+                    </div>
+                    <div className="field" style={{ gridColumn: "span 2" }}>
+                      <label>Mô tả ngắn (hiển thị trên thẻ danh mục)</label>
+                      <input
+                        type="text"
+                        placeholder="VD: Tài khoản bản quyền chính hãng, giao tự động 24/7..."
+                        value={newCatDesc}
+                        onChange={(e) => setNewCatDesc(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "flex-end",
+                      gap: 10,
+                      paddingTop: 4,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ width: "auto", height: 42, padding: "0 18px" }}
+                      disabled={isCreatingCat}
+                      onClick={() => setIsCategoryModalOpen(false)}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={isCreatingCat}
+                      style={{ width: "auto", height: 42, padding: "0 22px" }}
+                    >
+                      <Plus size={16} /> {isCreatingCat ? "Đang thêm..." : "Thêm loại sản phẩm"}
+                    </button>
+                  </div>
+                </form>
               </div>
-            </form>
+            )}
 
             {/* Category Cards List */}
             {filteredCategories.length === 0 ? (
@@ -3770,212 +3922,402 @@ export default function AdminPricingPage() {
         {/* TAB 4: NOTIFICATIONS MANAGER */}
         {activeTab === "notifications" && (
           <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <form onSubmit={handleCreateNotification} className="panel-card" style={{ gap: 12 }}>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 8,
-                }}
-              >
+            {/* Compact Header Bar */}
+            <div
+              className="panel-card"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 12,
+                padding: "16px 18px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    background: "rgba(34, 197, 94, 0.14)",
+                    border: "1px solid rgba(34, 197, 94, 0.3)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "var(--green-bright)",
+                    flexShrink: 0,
+                  }}
+                >
+                  <Bell size={19} />
+                </div>
                 <div>
-                  <h2 style={{ fontSize: 16, fontWeight: 800 }}>Tạo thông báo mới lên Chuông</h2>
-                  <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                    Hiển thị trực tiếp trên biểu tượng Chuông của toàn bộ khách hàng Mini App.
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+                      Quản lý Thông báo
+                    </h2>
+                    <span className="pill-tag" style={{ fontSize: 11 }}>
+                      {notifications.length} thông báo đã đăng
+                    </span>
+                  </div>
+                  <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 3 }}>
+                    Hiển thị trên Chuông Mini App &amp; Web, tùy chọn gửi broadcast Telegram tới toàn bộ khách.
                   </p>
                 </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ height: 32, padding: "0 10px", fontSize: 11.5 }}
-                    onClick={() => {
-                      setNotifType("ADMIN");
-                      setNotifTitle("Thông báo lịch hỗ trợ CSKH");
-                      setNotifBody(
-                        "Hiện Admin đang bận xử lý đơn lớn. Hệ thống thanh toán VietQR & giao tự động vẫn chạy 24/7, tin nhắn CSKH sẽ được phản hồi sau ít phút!"
-                      );
-                    }}
-                  >
-                    Mẫu: Shop tạm bận
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ height: 32, padding: "0 10px", fontSize: 11.5 }}
-                    onClick={() => {
-                      setNotifType("RESTOCK");
-                      setNotifTitle("Đã bổ sung thêm kho tài khoản mới!");
-                      setNotifBody(
-                        "Shop vừa cập nhật thêm số lượng lớn gói nâng cấp chính chủ. Mời bạn vào Cửa hàng đặt ngay nhé!"
-                      );
-                    }}
-                  >
-                    Mẫu: Bổ sung kho
-                  </button>
-                </div>
               </div>
 
-              <div className="category-strip no-scrollbar">
-                {(
-                  [
-                    { key: "ADMIN", label: "Thông báo Shop" },
-                    { key: "RESTOCK", label: "Bổ sung kho" },
-                    { key: "PROMO", label: "Ưu đãi" },
-                    { key: "SYSTEM", label: "Hệ thống" },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.key}
-                    type="button"
-                    className={`cat-pill ${notifType === t.key ? "active" : ""}`}
-                    onClick={() => setNotifType(t.key)}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ width: "auto", height: 40, padding: "0 18px", fontSize: 13.5 }}
+                onClick={() => setIsNotifModalOpen(true)}
+              >
+                <Plus size={16} /> Tạo thông báo mới
+              </button>
+            </div>
 
-              {notifType === "RESTOCK" ? (
-                <>
-                  {products.length > 0 && (
-                    <div className="field">
-                      <label>Chọn nhanh sản phẩm đang bán (tự điền tồn kho &amp; giá bán)</label>
-                      <select
-                        value={restockProductId}
-                        onChange={(e) => {
-                          const id = e.target.value;
-                          setRestockProductId(id);
-                          const p = products.find((item) => item.id === id);
-                          if (p) {
-                            setRestockProductName(p.name);
-                            setRestockStockQty(p.available != null ? String(p.available) : "");
-                            setRestockPriceVnd(String(p.sellingPrice));
-                            setNotifTitle("Hàng về");
-                          }
-                        }}
+            {/* Create Notification Modal */}
+            {isNotifModalOpen && (
+              <div
+                className="web-modal-backdrop"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget && !isCreatingNotif) {
+                    setIsNotifModalOpen(false);
+                  }
+                }}
+              >
+                <form
+                  onSubmit={handleCreateNotification}
+                  style={{
+                    width: "100%",
+                    maxWidth: 580,
+                    maxHeight: "90vh",
+                    overflowY: "auto",
+                    background: "linear-gradient(180deg, #0f1914 0%, #0a120e 100%)",
+                    border: "1px solid rgba(34, 197, 94, 0.28)",
+                    borderRadius: 20,
+                    boxShadow: "0 24px 64px rgba(0, 0, 0, 0.72)",
+                    padding: "20px 22px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 15,
+                  }}
+                >
+                  {/* Modal Header */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      paddingBottom: 12,
+                      borderBottom: "1px solid rgba(255,255,255,0.08)",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <div
                         style={{
-                          width: "100%",
-                          padding: "12px 14px",
+                          width: 36,
+                          height: 36,
                           borderRadius: 10,
-                          background: "var(--bg-card)",
-                          border: "1px solid var(--border-subtle)",
-                          fontSize: 14,
+                          background: "rgba(34, 197, 94, 0.16)",
+                          border: "1px solid rgba(34, 197, 94, 0.3)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          color: "var(--green-bright)",
+                          flexShrink: 0,
                         }}
                       >
-                        <option value="">-- Chọn sản phẩm hoặc nhập tay bên dưới --</option>
-                        {products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} (Kho: {p.available ?? "—"} • Giá bán: {formatVnd(p.sellingPrice)})
-                          </option>
-                        ))}
-                      </select>
+                        <Bell size={17} />
+                      </div>
+                      <div>
+                        <h3 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+                          Tạo Thông Báo Mới
+                        </h3>
+                        <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                          Đăng lên chuông Mini App &amp; Web hoặc bắn tin nhắn Telegram
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => !isCreatingNotif && setIsNotifModalOpen(false)}
+                      aria-label="Đóng"
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 10,
+                        border: "1px solid rgba(255,255,255,0.1)",
+                        background: "rgba(255,255,255,0.04)",
+                        color: "var(--text-secondary)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  {/* Type selector + Quick Templates */}
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
+                        Loại thông báo
+                      </span>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ height: 28, padding: "0 10px", fontSize: 11.5 }}
+                          onClick={() => {
+                            setNotifType("ADMIN");
+                            setNotifTitle("Thông báo lịch hỗ trợ CSKH");
+                            setNotifBody(
+                              "Hiện Admin đang bận xử lý đơn lớn. Hệ thống thanh toán VietQR & giao tự động vẫn chạy 24/7, tin nhắn CSKH sẽ được phản hồi sau ít phút!"
+                            );
+                          }}
+                        >
+                          Mẫu: Shop tạm bận
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ height: 28, padding: "0 10px", fontSize: 11.5 }}
+                          onClick={() => {
+                            setNotifType("RESTOCK");
+                            setNotifTitle("Đã bổ sung thêm kho tài khoản mới!");
+                            setNotifBody(
+                              "Shop vừa cập nhật thêm số lượng lớn gói nâng cấp chính chủ. Mời bạn vào Cửa hàng đặt ngay nhé!"
+                            );
+                          }}
+                        >
+                          Mẫu: Bổ sung kho
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                        gap: 8,
+                      }}
+                    >
+                      {(
+                        [
+                          { key: "ADMIN", label: "Shop" },
+                          { key: "RESTOCK", label: "Hàng về" },
+                          { key: "PROMO", label: "Ưu đãi" },
+                          { key: "SYSTEM", label: "Hệ thống" },
+                        ] as const
+                      ).map((t) => (
+                        <button
+                          key={t.key}
+                          type="button"
+                          onClick={() => setNotifType(t.key)}
+                          style={{
+                            height: 36,
+                            borderRadius: 10,
+                            fontSize: 12.5,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            transition: "all 0.15s ease",
+                            border:
+                              notifType === t.key
+                                ? "1.5px solid var(--green-primary)"
+                                : "1px solid rgba(255,255,255,0.1)",
+                            background:
+                              notifType === t.key
+                                ? "rgba(34, 197, 94, 0.14)"
+                                : "rgba(255,255,255,0.03)",
+                            color:
+                              notifType === t.key
+                                ? "var(--green-bright)"
+                                : "var(--text-secondary)",
+                          }}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {notifType === "RESTOCK" ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                      {products.length > 0 && (
+                        <div className="field">
+                          <label>Chọn nhanh sản phẩm (tự điền tồn kho &amp; giá bán)</label>
+                          <select
+                            className="ui-select"
+                            value={restockProductId}
+                            onChange={(e) => {
+                              const id = e.target.value;
+                              setRestockProductId(id);
+                              const p = products.find((item) => item.id === id);
+                              if (p) {
+                                setRestockProductName(p.name);
+                                setRestockStockQty(p.available != null ? String(p.available) : "");
+                                setRestockPriceVnd(String(p.sellingPrice));
+                                setNotifTitle("Hàng về");
+                              }
+                            }}
+                          >
+                            <option value="">-- Chọn sản phẩm hoặc nhập tay bên dưới --</option>
+                            {products.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} (Kho: {p.available ?? "—"} • Giá: {formatVnd(p.sellingPrice)})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div className="field">
+                        <label>Tên sản phẩm hàng về *</label>
+                        <input
+                          value={restockProductName}
+                          onChange={(e) => setRestockProductName(e.target.value)}
+                          placeholder="Ví dụ: ElevenLabs Redeem 131K Credit"
+                        />
+                      </div>
+
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                          gap: 10,
+                        }}
+                      >
+                        <div className="field">
+                          <label>Thêm mới (+)</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={restockAddedQty}
+                            onChange={(e) => setRestockAddedQty(e.target.value)}
+                          />
+                        </div>
+                        <div className="field">
+                          <label>Tồn kho hiện tại</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={restockStockQty}
+                            onChange={(e) => setRestockStockQty(e.target.value)}
+                            placeholder="1445"
+                          />
+                        </div>
+                        <div className="field">
+                          <label>Giá bán (VNĐ)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={1000}
+                            value={restockPriceVnd}
+                            onChange={(e) => setRestockPriceVnd(e.target.value)}
+                            placeholder="84000"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                      <div className="field">
+                        <label>Tiêu đề thông báo *</label>
+                        <input
+                          value={notifTitle}
+                          onChange={(e) => setNotifTitle(e.target.value)}
+                          placeholder="Ví dụ: Shop tạm nghỉ CSKH từ 22h - 7h sáng..."
+                          autoFocus
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label>Nội dung chi tiết *</label>
+                        <textarea
+                          rows={4}
+                          value={notifBody}
+                          onChange={(e) => setNotifBody(e.target.value)}
+                          placeholder="Nhập nội dung thông báo gửi tới khách hàng..."
+                        />
+                      </div>
                     </div>
                   )}
 
-                  <div className="field">
-                    <label>Tên sản phẩm hàng về *</label>
-                    <input
-                      value={restockProductName}
-                      onChange={(e) => setRestockProductName(e.target.value)}
-                      placeholder="Ví dụ: ElevenLabs Redeem 131K Credit"
-                    />
-                  </div>
-
+                  {/* Broadcast Telegram Toggle */}
                   <div
                     style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
-                      gap: 10,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      padding: "11px 14px",
+                      borderRadius: 12,
+                      background: "rgba(255,255,255,0.025)",
+                      border: "1px solid rgba(255,255,255,0.08)",
                     }}
                   >
-                    <div className="field">
-                      <label>Thêm mới (+)</label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={restockAddedQty}
-                        onChange={(e) => setRestockAddedQty(e.target.value)}
-                      />
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600 }}>
+                        Bắn tin nhắn Telegram toàn bộ khách
+                      </div>
+                      <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                        Gửi tin nhắn nổi kèm nút <em>Mở Cửa Hàng</em> tới tất cả khách Telegram
+                      </div>
                     </div>
-                    <div className="field">
-                      <label>Tồn kho hiện tại</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={restockStockQty}
-                        onChange={(e) => setRestockStockQty(e.target.value)}
-                        placeholder="1445"
-                      />
-                    </div>
-                    <div className="field">
-                      <label>Giá bán hiển thị (VNĐ)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1000}
-                        value={restockPriceVnd}
-                        onChange={(e) => setRestockPriceVnd(e.target.value)}
-                        placeholder="84000"
-                      />
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="field">
-                    <label>Tiêu đề thông báo *</label>
-                    <input
-                      value={notifTitle}
-                      onChange={(e) => setNotifTitle(e.target.value)}
-                      placeholder="Ví dụ: Shop tạm nghỉ CSKH từ 22h - 7h sáng..."
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={broadcastToTelegram}
+                      className={`ui-switch ${broadcastToTelegram ? "on" : ""}`}
+                      onClick={() => setBroadcastToTelegram((v) => !v)}
                     />
                   </div>
 
-                  <div className="field">
-                    <label>Nội dung chi tiết *</label>
-                    <textarea
-                      rows={3}
-                      value={notifBody}
-                      onChange={(e) => setNotifBody(e.target.value)}
-                      placeholder="Nhập nội dung thông báo gửi tới khách hàng..."
-                    />
+                  {/* Modal Footer */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "flex-end",
+                      gap: 10,
+                      paddingTop: 4,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ width: "auto", height: 42, padding: "0 18px" }}
+                      disabled={isCreatingNotif}
+                      onClick={() => setIsNotifModalOpen(false)}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      style={{ width: "auto", height: 42, padding: "0 22px" }}
+                      disabled={isCreatingNotif}
+                    >
+                      <Plus size={16} />
+                      {isCreatingNotif ? "Đang phát..." : "Đăng thông báo"}
+                    </button>
                   </div>
-                </>
-              )}
-
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  background: "var(--bg-base)",
-                  border: "1px solid var(--border-strong)",
-                  cursor: "pointer",
-                  fontSize: 13,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={broadcastToTelegram}
-                  onChange={(e) => setBroadcastToTelegram(e.target.checked)}
-                  style={{ width: 16, height: 16, accentColor: "#22c55e" }}
-                />
-                <span>
-                  <strong>Gửi tin nhắn kéo nổi lên Telegram tất cả khách hàng</strong> (kèm nút{" "}
-                  <em>Mở Cửa Hàng</em>)
-                </span>
-              </label>
-
-              <button type="submit" className="btn-primary" disabled={isCreatingNotif}>
-                <Plus size={17} />
-                {isCreatingNotif ? "Đang phát thông báo..." : "Đăng thông báo lên Mini App"}
-              </button>
-            </form>
+                </form>
+              </div>
+            )}
 
             <div className="section-head" style={{ marginBottom: 0 }}>
               <h2 className="section-title">Thông báo đã đăng ({notifications.length})</h2>
@@ -4329,181 +4671,465 @@ export default function AdminPricingPage() {
         {/* TAB: COUPONS (MÃ GIẢM GIÁ — ANTI-LOSS PROTECTED) */}
         {activeTab === "coupons" && (
           <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <form className="panel-card" onSubmit={handleCreateCoupon} style={{ gap: 14 }}>
-              <div>
-                <h2 style={{ fontSize: 16, fontWeight: 800 }}>
-                  Tạo Mã Giảm Giá (Có khóa chống bán lỗ tự động)
-                </h2>
-                <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 3 }}>
-                  Khuyến nghị dùng <strong>Giảm tiền trực tiếp</strong> (vd: giảm 5.000₫ cho đơn từ
-                  50.000₫). Hệ thống luôn tự bảo vệ biên lãi — không bao giờ giảm dưới giá vốn.
-                </p>
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                  gap: 12,
-                }}
-              >
-                <div className="field">
-                  <label>Mã giảm giá *</label>
-                  <input
-                    type="text"
-                    placeholder="VD: NEW5K, AIKB10K"
-                    value={newCouponCode}
-                    onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())}
-                  />
-                </div>
-                <div className="field">
-                  <label>Kiểu giảm</label>
-                  <select
-                    className="ui-select"
-                    value={newCouponType}
-                    onChange={(e) => setNewCouponType(e.target.value as "FIXED" | "PERCENT")}
-                  >
-                    <option value="FIXED">Giảm tiền trực tiếp (Khuyên dùng)</option>
-                    <option value="PERCENT">Giảm theo % (bắt buộc trần tối đa)</option>
-                  </select>
-                </div>
-                <div className="field">
-                  <label>{newCouponType === "FIXED" ? "Số tiền giảm (VNĐ) *" : "Phần trăm giảm (%) *"}</label>
-                  <input
-                    type="number"
-                    min={newCouponType === "FIXED" ? 1000 : 1}
-                    max={newCouponType === "FIXED" ? 500000 : 50}
-                    step={newCouponType === "FIXED" ? 1000 : 1}
-                    value={newCouponValue}
-                    onChange={(e) => setNewCouponValue(e.target.value)}
-                  />
-                </div>
-                {newCouponType === "PERCENT" && (
-                  <div className="field">
-                    <label>Trần giảm tối đa (VNĐ) *</label>
-                    <input
-                      type="number"
-                      min={1000}
-                      step={1000}
-                      value={newCouponMaxDiscount}
-                      onChange={(e) => setNewCouponMaxDiscount(e.target.value)}
-                    />
-                  </div>
-                )}
-                <div className="field">
-                  <label>Đơn tối thiểu (VNĐ)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={5000}
-                    value={newCouponMinOrder}
-                    onChange={(e) => setNewCouponMinOrder(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Tổng lượt dùng (trống = không giới hạn)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    placeholder="VD: 100"
-                    value={newCouponMaxUses}
-                    onChange={(e) => setNewCouponMaxUses(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Lượt tối đa / mỗi khách</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={newCouponPerUser}
-                    onChange={(e) => setNewCouponPerUser(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Hạn sử dụng (tùy chọn)</label>
-                  <input
-                    type="datetime-local"
-                    value={newCouponExpires}
-                    onChange={(e) => setNewCouponExpires(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 12,
-                }}
-              >
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  <label
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 8,
-                      fontSize: 13,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={newCouponFirstOnly}
-                      onChange={(e) => setNewCouponFirstOnly(e.target.checked)}
-                      style={{ width: 16, height: 16, accentColor: "var(--green-primary)" }}
-                    />
-                    Chỉ áp dụng cho đơn đầu tiên (khách mới)
-                  </label>
-
-                  <label
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 8,
-                      fontSize: 13,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={newCouponNotifyInApp}
-                      onChange={(e) => setNewCouponNotifyInApp(e.target.checked)}
-                      style={{ width: 16, height: 16, accentColor: "var(--green-primary)" }}
-                    />
-                    Đăng lên mục Thông báo (Mini App &amp; Web)
-                  </label>
-
-                  <label
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 8,
-                      fontSize: 13,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={newCouponBroadcastTelegram}
-                      onChange={(e) => setNewCouponBroadcastTelegram(e.target.checked)}
-                      style={{ width: 16, height: 16, accentColor: "var(--green-primary)" }}
-                    />
-                    Bắn tin nhắn Telegram tới toàn bộ khách hàng (kèm nút mở Shop)
-                  </label>
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  style={{ width: "auto", height: 42, padding: "0 20px" }}
-                  disabled={isCreatingCoupon}
+            {/* Clean Header Bar */}
+            <div
+              className="panel-card"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 12,
+                padding: "16px 18px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    background: "rgba(34, 197, 94, 0.14)",
+                    border: "1px solid rgba(34, 197, 94, 0.3)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "var(--green-bright)",
+                    flexShrink: 0,
+                  }}
                 >
-                  <Plus size={15} /> {isCreatingCoupon ? "Đang tạo..." : "Tạo mã giảm giá"}
-                </button>
+                  <Tag size={19} />
+                </div>
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+                      Quản lý Mã Giảm Giá
+                    </h2>
+                    <span className="pill-tag" style={{ fontSize: 11 }}>
+                      {coupons.filter((c) => c.is_active).length} đang bật / {coupons.length} mã
+                    </span>
+                  </div>
+                  <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 3 }}>
+                    Có khóa chống bán lỗ tự động — hệ thống không bao giờ giảm thấp hơn giá vốn.
+                  </p>
+                </div>
               </div>
-            </form>
+
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ width: "auto", height: 40, padding: "0 18px", fontSize: 13.5 }}
+                onClick={() => setIsCouponModalOpen(true)}
+              >
+                <Plus size={16} /> Tạo mã giảm giá
+              </button>
+            </div>
+
+            {/* Create Coupon Modal */}
+            {isCouponModalOpen && (
+              <div
+                className="web-modal-backdrop"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget && !isCreatingCoupon) {
+                    setIsCouponModalOpen(false);
+                  }
+                }}
+              >
+                <form
+                  onSubmit={handleCreateCoupon}
+                  style={{
+                    width: "100%",
+                    maxWidth: 560,
+                    maxHeight: "90vh",
+                    overflowY: "auto",
+                    background: "linear-gradient(180deg, #0f1914 0%, #0a120e 100%)",
+                    border: "1px solid rgba(34, 197, 94, 0.28)",
+                    borderRadius: 20,
+                    boxShadow: "0 24px 64px rgba(0, 0, 0, 0.72)",
+                    padding: "20px 22px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 16,
+                  }}
+                >
+                  {/* Modal Header */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      paddingBottom: 12,
+                      borderBottom: "1px solid rgba(255,255,255,0.08)",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <div
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 10,
+                          background: "rgba(34, 197, 94, 0.16)",
+                          border: "1px solid rgba(34, 197, 94, 0.3)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          color: "var(--green-bright)",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Tag size={17} />
+                      </div>
+                      <div>
+                        <h3 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+                          Tạo Mã Giảm Giá Mới
+                        </h3>
+                        <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                          Bảo vệ biên lãi tự động • Không bao giờ giảm dưới giá vốn
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => !isCreatingCoupon && setIsCouponModalOpen(false)}
+                      aria-label="Đóng"
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 10,
+                        border: "1px solid rgba(255,255,255,0.1)",
+                        background: "rgba(255,255,255,0.04)",
+                        color: "var(--text-secondary)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  {/* Discount Type Segmented Selector */}
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <label style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
+                      Kiểu giảm giá
+                    </label>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: 10,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setNewCouponType("FIXED")}
+                        style={{
+                          textAlign: "left",
+                          padding: "11px 13px",
+                          borderRadius: 12,
+                          cursor: "pointer",
+                          transition: "all 0.15s ease",
+                          border:
+                            newCouponType === "FIXED"
+                              ? "1.5px solid var(--green-primary)"
+                              : "1px solid rgba(255,255,255,0.1)",
+                          background:
+                            newCouponType === "FIXED"
+                              ? "rgba(34, 197, 94, 0.12)"
+                              : "rgba(255,255,255,0.025)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                          <span style={{ fontSize: 13, fontWeight: 700 }}>Giảm trực tiếp (VNĐ)</span>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: "2px 6px",
+                              borderRadius: 999,
+                              background: "rgba(34, 197, 94, 0.2)",
+                              color: "var(--green-bright)",
+                            }}
+                          >
+                            Khuyên dùng
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 3 }}>
+                          Trừ thẳng số tiền cố định (vd: 5.000₫)
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setNewCouponType("PERCENT")}
+                        style={{
+                          textAlign: "left",
+                          padding: "11px 13px",
+                          borderRadius: 12,
+                          cursor: "pointer",
+                          transition: "all 0.15s ease",
+                          border:
+                            newCouponType === "PERCENT"
+                              ? "1.5px solid var(--green-primary)"
+                              : "1px solid rgba(255,255,255,0.1)",
+                          background:
+                            newCouponType === "PERCENT"
+                              ? "rgba(34, 197, 94, 0.12)"
+                              : "rgba(255,255,255,0.025)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                          <span style={{ fontSize: 13, fontWeight: 700 }}>Giảm theo %</span>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: "2px 6px",
+                              borderRadius: 999,
+                              background: "rgba(59, 130, 246, 0.18)",
+                              color: "#93c5fd",
+                            }}
+                          >
+                            Có trần tối đa
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 3 }}>
+                          Theo % đơn hàng, giới hạn trần VNĐ
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Balanced 2-column Input Grid */}
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                      gap: 12,
+                    }}
+                  >
+                    <div className="field">
+                      <label>Mã giảm giá *</label>
+                      <input
+                        type="text"
+                        placeholder="VD: NEW5K, AIKB10K"
+                        value={newCouponCode}
+                        onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())}
+                        style={{ fontFamily: "var(--font-mono)", fontWeight: 700, letterSpacing: "0.04em" }}
+                        autoFocus
+                      />
+                    </div>
+
+                    <div className="field">
+                      <label>
+                        {newCouponType === "FIXED" ? "Số tiền giảm (VNĐ) *" : "Phần trăm giảm (%) *"}
+                      </label>
+                      <input
+                        type="number"
+                        min={newCouponType === "FIXED" ? 1000 : 1}
+                        max={newCouponType === "FIXED" ? 500000 : 50}
+                        step={newCouponType === "FIXED" ? 1000 : 1}
+                        value={newCouponValue}
+                        onChange={(e) => setNewCouponValue(e.target.value)}
+                      />
+                    </div>
+
+                    {newCouponType === "PERCENT" && (
+                      <div className="field">
+                        <label>Trần giảm tối đa (VNĐ) *</label>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={1000}
+                          value={newCouponMaxDiscount}
+                          onChange={(e) => setNewCouponMaxDiscount(e.target.value)}
+                        />
+                      </div>
+                    )}
+
+                    <div className="field">
+                      <label>Đơn tối thiểu (VNĐ)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={5000}
+                        value={newCouponMinOrder}
+                        onChange={(e) => setNewCouponMinOrder(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="field">
+                      <label>Tổng lượt dùng</label>
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder="Trống = không giới hạn"
+                        value={newCouponMaxUses}
+                        onChange={(e) => setNewCouponMaxUses(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="field">
+                      <label>Lượt tối đa / khách</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={newCouponPerUser}
+                        onChange={(e) => setNewCouponPerUser(e.target.value)}
+                      />
+                    </div>
+
+                    <div
+                      className="field"
+                      style={{ gridColumn: newCouponType === "FIXED" ? "span 2" : "auto" }}
+                    >
+                      <label>Hạn sử dụng (tùy chọn)</label>
+                      <input
+                        type="datetime-local"
+                        value={newCouponExpires}
+                        onChange={(e) => setNewCouponExpires(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="field" style={{ gridColumn: "span 2" }}>
+                      <label>Mô tả ngắn (tùy chọn — hiện trong thông báo gửi khách)</label>
+                      <input
+                        type="text"
+                        placeholder="VD: Ưu đãi tri ân khách hàng giảm ngay 5.000₫ cho đơn từ 50.000₫"
+                        value={newCouponDesc}
+                        onChange={(e) => setNewCouponDesc(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Clean Toggle Switches Box */}
+                  <div
+                    style={{
+                      background: "rgba(255,255,255,0.025)",
+                      border: "1px solid rgba(255,255,255,0.08)",
+                      borderRadius: 14,
+                      padding: "6px 14px",
+                      display: "flex",
+                      flexDirection: "column",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        padding: "9px 0",
+                        borderBottom: "1px solid rgba(255,255,255,0.06)",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>
+                          Chỉ áp dụng cho đơn đầu tiên
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                          Dành riêng cho khách hàng mới chưa có đơn thanh toán
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={newCouponFirstOnly}
+                        className={`ui-switch ${newCouponFirstOnly ? "on" : ""}`}
+                        onClick={() => setNewCouponFirstOnly((v) => !v)}
+                      />
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        padding: "9px 0",
+                        borderBottom: "1px solid rgba(255,255,255,0.06)",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>
+                          Đăng lên mục Thông báo
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                          Hiển thị ngay trên chuông thông báo Mini App &amp; Web
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={newCouponNotifyInApp}
+                        className={`ui-switch ${newCouponNotifyInApp ? "on" : ""}`}
+                        onClick={() => setNewCouponNotifyInApp((v) => !v)}
+                      />
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        padding: "9px 0",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>
+                          Bắn tin nhắn Telegram toàn bộ khách
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                          Gửi kèm mã chạm-để-copy và nút mở Shop áp mã ngay
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={newCouponBroadcastTelegram}
+                        className={`ui-switch ${newCouponBroadcastTelegram ? "on" : ""}`}
+                        onClick={() => setNewCouponBroadcastTelegram((v) => !v)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Modal Footer */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "flex-end",
+                      gap: 10,
+                      paddingTop: 6,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ width: "auto", height: 42, padding: "0 18px" }}
+                      disabled={isCreatingCoupon}
+                      onClick={() => setIsCouponModalOpen(false)}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      style={{ width: "auto", height: 42, padding: "0 22px" }}
+                      disabled={isCreatingCoupon}
+                    >
+                      <Plus size={15} /> {isCreatingCoupon ? "Đang tạo..." : "Tạo mã giảm giá"}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
 
             {/* Coupon List */}
             {(() => {
