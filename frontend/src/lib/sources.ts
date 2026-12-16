@@ -2,6 +2,11 @@ import { callAltivox } from "@/lib/altivox-server";
 import { normalizeSupplierDelivery } from "@/lib/delivery-normalizer";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
 import { logSourceApiCall, safeHeaders } from "@/lib/source-api-log";
+import {
+  getSourceCategoryFilterMap,
+  isDefaultAltivoxProductAllowed,
+  normalizeAltivoxProductCategory,
+} from "@/lib/source-category-filters";
 import { parseWarrantySpec } from "@/lib/warranty";
 import type { SourceCategory, SourceCode, SourceProduct } from "@/types";
 
@@ -138,13 +143,19 @@ export function parseSourceFromProductId(productId: string): {
   return { sourceCode: "ALTIVOX", rawProductId: productId };
 }
 
+export function clearSourceLastGoodCache(): void {
+  globalThis.__aishopSourceLastGood = undefined;
+}
+
 /**
- * 1. ALTIVOX — Unified single source for ALL products:
- *    ChatGPT/OpenAI, Claude, Gemini, Grok, Muse AI, Figma, Notion, Spotify, ElevenLabs, CapCut, YouTube, Canva
+ * 1. ALTIVOX — Unified single source for ALL products (dynamically filtered via Admin toggles)
  */
 async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
   try {
-    const { status, data } = await callAltivox("/catalog", { method: "GET" });
+    const [{ status, data }, filterOverrides] = await Promise.all([
+      callAltivox("/catalog", { method: "GET" }),
+      getSourceCategoryFilterMap(),
+    ]);
     if (status < 200 || status >= 300 || !data || typeof data !== "object") {
       return loadSourceLastGood("ALTIVOX");
     }
@@ -155,90 +166,14 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
 
     const list = parsed.products
       .filter((p) => {
-        const hay = [
-          p.category,
-          p.categoryName,
-          p.parentCategoryName,
-          Array.isArray(p.categoryPath) ? p.categoryPath.join(" ") : "",
-          p.name,
-          p.nameRaw,
-        ]
-          .filter(Boolean)
-          .join(" ");
-        return matchesAny(hay, ALTIVOX_ALLOWED_PATTERNS);
+        const norm = normalizeAltivoxProductCategory(p);
+        if (filterOverrides.has(norm.key)) {
+          return filterOverrides.get(norm.key) === true;
+        }
+        return isDefaultAltivoxProductAllowed(p);
       })
       .map((p) => {
-        const hay = [
-          p.category,
-          p.categoryName,
-          p.parentCategoryName,
-          Array.isArray(p.categoryPath) ? p.categoryPath.join(" ") : "",
-          p.name,
-          p.nameRaw,
-        ]
-          .filter(Boolean)
-          .join(" ");
-        const isGemini = /gemini/i.test(hay);
-        const isGrok = /grok/i.test(hay);
-        const isCapCut = /cap\s*cut/i.test(hay);
-        const isCanva = /canva/i.test(hay);
-        const isYouTube = /you\s*tube|\bytb\b/i.test(hay);
-        const isNetflix = /net\s*flix/i.test(hay);
-        const normalizedCategory = isGemini
-          ? {
-              categoryId: "cat_gemini",
-              category: "Gemini",
-              categoryName: "Gemini",
-              parentCategoryId: null,
-              parentCategoryName: null,
-              categoryPath: ["Gemini"],
-            }
-          : isGrok
-            ? {
-                categoryId: "cat_grok",
-                category: "Grok",
-                categoryName: "Grok",
-                parentCategoryId: null,
-                parentCategoryName: null,
-                categoryPath: ["Grok"],
-              }
-            : isCapCut
-              ? {
-                  categoryId: "cat_capcut",
-                  category: "CapCut",
-                  categoryName: "CapCut",
-                  parentCategoryId: null,
-                  parentCategoryName: null,
-                  categoryPath: ["CapCut"],
-                }
-              : isCanva
-                ? {
-                    categoryId: "cat_canva",
-                    category: "Canva",
-                    categoryName: "Canva",
-                    parentCategoryId: null,
-                    parentCategoryName: null,
-                    categoryPath: ["Canva"],
-                  }
-                : isYouTube
-                  ? {
-                      categoryId: "cat_youtube",
-                      category: "YouTube",
-                      categoryName: "YouTube",
-                      parentCategoryId: null,
-                      parentCategoryName: null,
-                      categoryPath: ["YouTube"],
-                    }
-                  : isNetflix
-                    ? {
-                        categoryId: "cat_netflix",
-                        category: "Netflix",
-                        categoryName: "Netflix",
-                        parentCategoryId: null,
-                        parentCategoryName: null,
-                        categoryPath: ["Netflix"],
-                      }
-                    : {};
+        const norm = normalizeAltivoxProductCategory(p);
         const warrantySpec = parseWarrantySpec({
           productName: p.name || p.nameRaw,
           warrantyPolicy: p.warrantyPolicy,
@@ -247,7 +182,7 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
         });
         return {
           ...p,
-          ...normalizedCategory,
+          ...norm.overrideFields,
           warrantyPolicy: warrantySpec.code,
           warrantyDays: warrantySpec.warrantyDays,
           sourceCode: "ALTIVOX" as const,

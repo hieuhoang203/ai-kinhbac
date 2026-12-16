@@ -341,6 +341,21 @@ export default function AdminPricingPage() {
 
   // Product Categories state
   const [categories, setCategories] = useState<AdminCategoryRow[]>([]);
+  const [altivoxCats, setAltivoxCats] = useState<
+    Array<{
+      categoryKey: string;
+      displayName: string;
+      productCount: number;
+      inStockCount: number;
+      enabled: boolean;
+      isCustomOverride: boolean;
+    }>
+  >([]);
+  const [altivoxCatSearch, setAltivoxCatSearch] = useState("");
+  const [altivoxCatFilter, setAltivoxCatFilter] = useState<"ALL" | "ENABLED" | "DISABLED">("ALL");
+  const [altivoxCatPage, setAltivoxCatPage] = useState(1);
+  const [isLoadingAltivoxCats, setIsLoadingAltivoxCats] = useState(false);
+  const [togglingAltivoxKey, setTogglingAltivoxKey] = useState<string | null>(null);
   const [sourceLogs, setSourceLogs] = useState<AdminSourceLogRow[]>([]);
   const [sourceLogFilter, setSourceLogFilter] = useState<"ALTIVOX" | "ALL">("ALTIVOX");
   const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
@@ -511,6 +526,91 @@ export default function AdminPricingPage() {
       // keep previous logs on transient failure
     }
   }, [sourceLogFilter]);
+
+  const loadAltivoxCategories = useCallback(async () => {
+    setIsLoadingAltivoxCats(true);
+    try {
+      const res = await fetch("/api/admin/source-categories", {
+        cache: "no-store",
+        headers: getAuthHeaders(),
+      });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        categories?: Array<{
+          categoryKey: string;
+          displayName: string;
+          productCount: number;
+          inStockCount: number;
+          enabled: boolean;
+          isCustomOverride: boolean;
+        }>;
+      } | null;
+      if (res.ok && json?.success && Array.isArray(json.categories)) {
+        setAltivoxCats(json.categories);
+      }
+    } catch {
+      // keep previous list on transient error
+    } finally {
+      setIsLoadingAltivoxCats(false);
+    }
+  }, []);
+
+  const handleToggleAltivoxCategory = async (item: {
+    categoryKey: string;
+    displayName: string;
+    enabled: boolean;
+  }) => {
+    const nextEnabled = !item.enabled;
+    setTogglingAltivoxKey(item.categoryKey);
+    try {
+      const res = await fetch("/api/admin/source-categories", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          categoryKey: item.categoryKey,
+          displayName: item.displayName,
+          enabled: nextEnabled,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        message?: string;
+      } | null;
+      if (res.ok && json?.success) {
+        setAltivoxCats((prev) =>
+          prev.map((c) =>
+            c.categoryKey === item.categoryKey
+              ? { ...c, enabled: nextEnabled, isCustomOverride: true }
+              : c
+          )
+        );
+        showToast(
+          json.message ||
+            (nextEnabled ? `Đã BẬT ${item.displayName}` : `Đã TẮT ${item.displayName}`)
+        );
+        await loadAllAdminData();
+      } else {
+        showToast(json?.message || "Không thể cập nhật trạng thái danh mục");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi cập nhật danh mục Altivox");
+    } finally {
+      setTogglingAltivoxKey(null);
+    }
+  };
+
+  useEffect(() => {
+    if (authenticated && activeTab === "categories") {
+      loadAltivoxCategories();
+    }
+  }, [authenticated, activeTab, loadAltivoxCategories]);
 
   useEffect(() => {
     if (authenticated && activeTab === "source-logs") {
@@ -2061,6 +2161,206 @@ export default function AdminPricingPage() {
         {/* TAB: PRODUCT CATEGORIES (LOẠI SẢN PHẨM) */}
         {activeTab === "categories" && (
           <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {/* Dynamic Altivox Source Category Toggles */}
+            <div className="panel-card" style={{ gap: 12, borderColor: "var(--border-strong)" }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 8,
+                }}
+              >
+                <div>
+                  <h2 style={{ fontSize: 16, fontWeight: 800 }}>
+                    Bật / Tắt danh mục lấy từ kho Altivox
+                  </h2>
+                  <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
+                    Gạt bật bất kỳ danh mục nào bên kho Altivox để tự động đồng bộ sản phẩm lên Mini
+                    App &amp; bản Web ngay lập tức (không cần sửa code).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ height: 34, padding: "0 12px", fontSize: 12 }}
+                  disabled={isLoadingAltivoxCats}
+                  onClick={loadAltivoxCategories}
+                >
+                  <RefreshCw size={13} />{" "}
+                  {isLoadingAltivoxCats ? "Đang quét kho..." : "Quét lại kho Altivox"}
+                </button>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div className="category-strip no-scrollbar">
+                  {(
+                    [
+                      { key: "ALL", label: `Tất cả (${altivoxCats.length})` },
+                      {
+                        key: "ENABLED",
+                        label: `Đang bật (${altivoxCats.filter((c) => c.enabled).length})`,
+                      },
+                      {
+                        key: "DISABLED",
+                        label: `Đang tắt (${altivoxCats.filter((c) => !c.enabled).length})`,
+                      },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      className={`cat-pill ${altivoxCatFilter === f.key ? "active" : ""}`}
+                      onClick={() => {
+                        setAltivoxCatFilter(f.key);
+                        setAltivoxCatPage(1);
+                      }}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <input
+                  type="text"
+                  className="search-input"
+                  style={{ maxWidth: 260, height: 36, fontSize: 12.5 }}
+                  placeholder="Tìm danh mục (Cursor, Netflix, Adobe...)"
+                  value={altivoxCatSearch}
+                  onChange={(e) => {
+                    setAltivoxCatSearch(e.target.value);
+                    setAltivoxCatPage(1);
+                  }}
+                />
+              </div>
+
+              {(() => {
+                const q = altivoxCatSearch.trim().toLowerCase();
+                const filteredAltivox = altivoxCats.filter((c) => {
+                  if (altivoxCatFilter === "ENABLED" && !c.enabled) return false;
+                  if (altivoxCatFilter === "DISABLED" && c.enabled) return false;
+                  if (q && !c.displayName.toLowerCase().includes(q) && !c.categoryKey.includes(q)) {
+                    return false;
+                  }
+                  return true;
+                });
+                const PAGE_SIZE = 6;
+                const totalPages = Math.max(1, Math.ceil(filteredAltivox.length / PAGE_SIZE));
+                const safePage = Math.min(altivoxCatPage, totalPages);
+                const paged = filteredAltivox.slice(
+                  (safePage - 1) * PAGE_SIZE,
+                  safePage * PAGE_SIZE
+                );
+
+                if (isLoadingAltivoxCats && altivoxCats.length === 0) {
+                  return (
+                    <p style={{ fontSize: 13, color: "var(--text-secondary)", padding: "8px 0" }}>
+                      Đang quét danh mục từ kho Altivox...
+                    </p>
+                  );
+                }
+                if (filteredAltivox.length === 0) {
+                  return (
+                    <p style={{ fontSize: 13, color: "var(--text-secondary)", padding: "8px 0" }}>
+                      Không tìm thấy danh mục nào phù hợp.
+                    </p>
+                  );
+                }
+
+                return (
+                  <>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+                        gap: 10,
+                      }}
+                    >
+                      {paged.map((item) => {
+                        const isBusy = togglingAltivoxKey === item.categoryKey;
+                        return (
+                          <div
+                            key={item.categoryKey}
+                            className="hero-stat-box"
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 10,
+                              padding: "11px 12px",
+                              borderColor: item.enabled
+                                ? "var(--border-strong)"
+                                : "var(--border-subtle)",
+                              opacity: item.enabled ? 1 : 0.78,
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div
+                                style={{
+                                  fontSize: 13.5,
+                                  fontWeight: 800,
+                                  whiteSpace: "nowrap",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                }}
+                                title={item.displayName}
+                              >
+                                {item.displayName}
+                              </div>
+                              <div style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 2 }}>
+                                {item.productCount} SP •{" "}
+                                <span
+                                  style={{
+                                    color:
+                                      item.inStockCount > 0 ? "var(--green-bright)" : "#f87171",
+                                  }}
+                                >
+                                  {item.inStockCount} còn hàng
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleToggleAltivoxCategory(item)}
+                              className={item.enabled ? "btn-primary" : "btn-secondary"}
+                              style={{
+                                width: "auto",
+                                height: 32,
+                                padding: "0 12px",
+                                fontSize: 12,
+                                borderRadius: 999,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {isBusy ? "..." : item.enabled ? "Đang bật" : "Đang tắt"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <Pagination
+                      page={safePage}
+                      pageSize={PAGE_SIZE}
+                      totalItems={filteredAltivox.length}
+                      unitLabel="danh mục kho"
+                      onPageChange={setAltivoxCatPage}
+                    />
+                  </>
+                );
+              })()}
+            </div>
+
             {/* Create new category form */}
             <form
               className="panel-card"

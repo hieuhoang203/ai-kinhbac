@@ -9,8 +9,9 @@ import {
   syncCatalogProductsToDb,
   type PricingConfig,
 } from "@/lib/pricing";
-import { redisGetJson, redisSetJson } from "@/lib/redis";
-import { fetchAllSourcesCatalog } from "@/lib/sources";
+import { redisDel, redisGetJson, redisSetJson } from "@/lib/redis";
+import { clearSourceLastGoodCache, fetchAllSourcesCatalog } from "@/lib/sources";
+import { clearSourceCategoryFilterCache } from "@/lib/source-category-filters";
 import type { SourceCategory, SourceProduct } from "@/types";
 
 const REDIS_CATALOG_KEY = "aishop:catalog:altivox:v9";
@@ -228,4 +229,14 @@ export async function getPricedCatalogCached(
     categories: enrichedCategories,
     products: enrichedProducts,
   };
+}
+
+export async function invalidateCatalogCache(): Promise<void> {
+  globalThis.__aishopRawCatalogCache = undefined;
+  clearSourceLastGoodCache();
+  clearSourceCategoryFilterCache();
+  await Promise.allSettled([
+    redisDel(REDIS_CATALOG_KEY),
+    redisDel("aishop:source:lastgood:v1:ALTIVOX"),
+  ]);
 }
