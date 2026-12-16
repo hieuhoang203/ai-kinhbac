@@ -365,6 +365,8 @@ export default function AdminPricingPage() {
   const [newCouponMaxUses, setNewCouponMaxUses] = useState("100");
   const [newCouponPerUser, setNewCouponPerUser] = useState("1");
   const [newCouponFirstOnly, setNewCouponFirstOnly] = useState(true);
+  const [newCouponNotifyInApp, setNewCouponNotifyInApp] = useState(true);
+  const [newCouponBroadcastTelegram, setNewCouponBroadcastTelegram] = useState(false);
   const [newCouponExpires, setNewCouponExpires] = useState("");
   const [newCouponDesc, setNewCouponDesc] = useState("");
   const [isCreatingCoupon, setIsCreatingCoupon] = useState(false);
@@ -756,17 +758,33 @@ export default function AdminPricingPage() {
           perUserLimit: Number(newCouponPerUser || 1),
           firstOrderOnly: newCouponFirstOnly,
           expiresAt: newCouponExpires.trim() || null,
+          notifyInApp: newCouponNotifyInApp,
+          broadcastToTelegram: newCouponBroadcastTelegram,
         }),
       });
       const json = (await res.json().catch(() => null)) as {
         success?: boolean;
         message?: string;
+        notificationCreated?: boolean;
       } | null;
       if (res.ok && json?.success) {
         showToast(json.message || "Đã tạo mã giảm giá!");
         setNewCouponCode("");
         setNewCouponDesc("");
         await loadCoupons();
+        if (json.notificationCreated) {
+          const nRes = await fetch("/api/admin/notifications", {
+            headers: getAuthHeaders(),
+            cache: "no-store",
+          });
+          const nJson = (await nRes.json().catch(() => null)) as {
+            success?: boolean;
+            notifications?: AdminNotificationRow[];
+          } | null;
+          if (nRes.ok && nJson?.success && Array.isArray(nJson.notifications)) {
+            setNotifications(nJson.notifications);
+          }
+        }
       } else {
         showToast(json?.message || "Không thể tạo mã giảm giá");
       }
@@ -4420,23 +4438,61 @@ export default function AdminPricingPage() {
                   gap: 12,
                 }}
               >
-                <label
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 8,
-                    fontSize: 13,
-                    cursor: "pointer",
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={newCouponFirstOnly}
-                    onChange={(e) => setNewCouponFirstOnly(e.target.checked)}
-                    style={{ width: 16, height: 16, accentColor: "var(--green-primary)" }}
-                  />
-                  Chỉ áp dụng cho đơn đầu tiên (khách mới)
-                </label>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: 13,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={newCouponFirstOnly}
+                      onChange={(e) => setNewCouponFirstOnly(e.target.checked)}
+                      style={{ width: 16, height: 16, accentColor: "var(--green-primary)" }}
+                    />
+                    Chỉ áp dụng cho đơn đầu tiên (khách mới)
+                  </label>
+
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: 13,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={newCouponNotifyInApp}
+                      onChange={(e) => setNewCouponNotifyInApp(e.target.checked)}
+                      style={{ width: 16, height: 16, accentColor: "var(--green-primary)" }}
+                    />
+                    Đăng lên mục Thông báo (Mini App &amp; Web)
+                  </label>
+
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: 13,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={newCouponBroadcastTelegram}
+                      onChange={(e) => setNewCouponBroadcastTelegram(e.target.checked)}
+                      style={{ width: 16, height: 16, accentColor: "var(--green-primary)" }}
+                    />
+                    Bắn tin nhắn Telegram tới toàn bộ khách hàng (kèm nút mở Shop)
+                  </label>
+                </div>
 
                 <button
                   type="submit"

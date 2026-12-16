@@ -6,6 +6,8 @@ import {
   type CouponRow,
 } from "@/lib/coupons";
 import { dbQuery } from "@/lib/db";
+import { formatVnDateTime } from "@/lib/format";
+import { escapeTelegramHtml, sendTelegramWebAppMessage } from "@/lib/telegram-notify";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +44,8 @@ export async function POST(req: NextRequest) {
       perUserLimit?: number;
       firstOrderOnly?: boolean;
       expiresAt?: string | null;
+      notifyInApp?: boolean;
+      broadcastToTelegram?: boolean;
     } | null;
 
     const code = normalizeCouponCode(body?.code);
@@ -127,11 +131,154 @@ export async function POST(req: NextRequest) {
       ]
     );
 
+    const createdCoupon = inserted?.rows[0] ?? null;
+
+    // Optional: auto-publish In-App notification & broadcast Telegram promo
+    const notifyInApp = Boolean(body?.notifyInApp);
+    const broadcastToTelegram = Boolean(body?.broadcastToTelegram);
+    let notificationCreated = false;
+    let broadcast: { total: number; sent: number; failed: number } | null = null;
+
+    if (notifyInApp || broadcastToTelegram) {
+      const discountLabel =
+        discountType === "PERCENT"
+          ? `Giảm ${discountValue}%${maxDiscountAmount ? ` (tối đa ${maxDiscountAmount.toLocaleString("vi-VN")}₫)` : ""}`
+          : `Giảm ngay ${discountValue.toLocaleString("vi-VN")}₫`;
+
+      const conditionLines: string[] = [];
+      if (minOrderAmount > 0) {
+        conditionLines.push(`Đơn tối thiểu: ${minOrderAmount.toLocaleString("vi-VN")}₫`);
+      } else {
+        conditionLines.push("Áp dụng mọi đơn hàng");
+      }
+      if (maxUses) {
+        conditionLines.push(`Số lượng có hạn: ${maxUses} lượt`);
+      }
+      if (firstOrderOnly) {
+        conditionLines.push("Dành riêng cho khách mới (đơn đầu tiên)");
+      }
+      if (expiresAt) {
+        conditionLines.push(`Hạn dùng: ${formatVnDateTime(expiresAt)}`);
+      }
+
+      const customDesc = body?.description?.trim();
+      const notifTitle = `🎁 Mã giảm giá mới: ${code} — ${discountLabel}`;
+      const notifBody = [
+        customDesc ? `${customDesc}` : `Nhập mã ${code} khi thanh toán để nhận ưu đãi ${discountLabel}!`,
+        `• Mã giảm giá: ${code}`,
+        ...conditionLines.map((line) => `• ${line}`),
+        "Áp dụng ngay tại AI Kinh Bắc Store — giao tự động 24/7!",
+      ].join("\n");
+
+      if (notifyInApp) {
+        try {
+          await dbQuery(
+            `INSERT INTO notifications (title, body, type, metadata, is_active)
+             VALUES ($1, $2, 'PROMO', $3::jsonb, TRUE)`,
+            [
+              notifTitle,
+              notifBody,
+              JSON.stringify({
+                couponCode: code,
+                discountType,
+                discountValue,
+                maxDiscountAmount,
+                minOrderAmount,
+                expiresAt,
+              }),
+            ]
+          );
+          notificationCreated = true;
+        } catch {
+          // non-blocking
+        }
+      }
+
+      if (broadcastToTelegram) {
+        try {
+          const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+          const envUrl = (
+            process.env.TELEGRAM_MINI_APP_URL ||
+            process.env.NEXT_PUBLIC_APP_URL ||
+            ""
+          ).replace(/\/+$/, "");
+          const miniAppUrl =
+            envUrl && !envUrl.includes("trycloudflare.com") && !envUrl.includes("localhost")
+              ? envUrl
+              : host
+                ? `https://${host}`
+                : "";
+
+          const usersRes = await dbQuery<{ telegram_user_id: string }>(
+            "SELECT DISTINCT telegram_user_id FROM customers WHERE telegram_user_id IS NOT NULL"
+          );
+          const userIds = (usersRes?.rows ?? [])
+            .map((r) => Number(r.telegram_user_id))
+            .filter(Boolean);
+
+          const safeCode = escapeTelegramHtml(code);
+          const safeDiscount = escapeTelegramHtml(discountLabel);
+          const safeDesc = customDesc ? escapeTelegramHtml(customDesc) : "";
+          const safeConditions = conditionLines
+            .map((l) => `• ${escapeTelegramHtml(l)}`)
+            .join("\n");
+
+          const tgMessage = [
+            `🎉 <b>MÃ GIẢM GIÁ MỚI — AI KINH BẮC STORE</b>`,
+            ``,
+            safeDesc ? `${safeDesc}` : `Ưu đãi <b>${safeDiscount}</b> dành riêng cho bạn!`,
+            ``,
+            `🎟️ Mã ưu đãi (chạm để copy): <code>${safeCode}</code>`,
+            `💥 Mức giảm: <b>${safeDiscount}</b>`,
+            `<blockquote>${safeConditions}</blockquote>`,
+            `⚡ Bấm nút bên dưới để mở Shop và áp mã ngay nhé!`,
+          ].join("\n");
+
+          let sent = 0;
+          let failed = 0;
+          const batchSize = 20;
+          for (let i = 0; i < userIds.length; i += batchSize) {
+            const batch = userIds.slice(i, i + batchSize);
+            const results = await Promise.all(
+              batch.map((uid) =>
+                sendTelegramWebAppMessage(
+                  uid,
+                  tgMessage,
+                  "🎁 Mở Shop áp mã ngay",
+                  miniAppUrl,
+                  { parseMode: "HTML", disableWebPagePreview: true }
+                )
+              )
+            );
+            for (const ok of results) {
+              if (ok) sent++;
+              else failed++;
+            }
+            if (i + batchSize < userIds.length) {
+              await new Promise((r) => setTimeout(r, 120));
+            }
+          }
+          broadcast = { total: userIds.length, sent, failed };
+        } catch {
+          // non-blocking
+        }
+      }
+    }
+
+    const extraParts: string[] = [];
+    if (notificationCreated) extraParts.push("đã đăng Thông báo");
+    if (broadcast) extraParts.push(`đã bắn Telegram ${broadcast.sent}/${broadcast.total} khách`);
+
     return NextResponse.json(
       {
         success: true,
-        coupon: inserted?.rows[0] ?? null,
-        message: `Đã tạo mã giảm giá ${code}!`,
+        coupon: createdCoupon,
+        notificationCreated,
+        broadcast,
+        message:
+          extraParts.length > 0
+            ? `Đã tạo mã ${code} (${extraParts.join(" & ")})!`
+            : `Đã tạo mã giảm giá ${code}!`,
       },
       { status: 201 }
     );

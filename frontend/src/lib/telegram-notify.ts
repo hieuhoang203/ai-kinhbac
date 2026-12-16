@@ -71,7 +71,8 @@ export async function sendTelegramWebAppMessage(
   chatId: number | string,
   text: string,
   buttonLabel: string,
-  webAppUrl: string
+  webAppUrl: string,
+  options?: TelegramSendOptions
 ): Promise<boolean> {
   if (!BOT_TOKEN || !chatId) return false;
   try {
@@ -79,6 +80,12 @@ export async function sendTelegramWebAppMessage(
       chat_id: chatId,
       text,
     };
+    if (options?.parseMode) {
+      payload.parse_mode = options.parseMode;
+    }
+    if (options?.disableWebPagePreview) {
+      payload.disable_web_page_preview = true;
+    }
     if (webAppUrl && webAppUrl.startsWith("https://")) {
       payload.reply_markup = {
         inline_keyboard: [[{ text: buttonLabel, web_app: { url: webAppUrl } }]],
@@ -90,7 +97,31 @@ export async function sendTelegramWebAppMessage(
       body: JSON.stringify(payload),
       cache: "no-store",
     });
-    return res.ok;
+    if (res.ok) return true;
+
+    if (options?.parseMode === "HTML") {
+      const plain = text
+        .replace(/<\/?(?:b|i|u|s|code|pre|blockquote|a[^>]*)>/gi, "")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+      const fallbackPayload: Record<string, unknown> = {
+        chat_id: chatId,
+        text: plain,
+        disable_web_page_preview: Boolean(options?.disableWebPagePreview),
+      };
+      if (payload.reply_markup) {
+        fallbackPayload.reply_markup = payload.reply_markup;
+      }
+      const retry = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(fallbackPayload),
+        cache: "no-store",
+      });
+      return retry.ok;
+    }
+    return false;
   } catch {
     return false;
   }
