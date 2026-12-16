@@ -121,9 +121,10 @@ export async function PATCH(req: NextRequest) {
 
     const categoryKey = String(body?.categoryKey || "").trim();
     const displayName = String(body?.displayName || categoryKey).trim();
-    const enabled = Boolean(body?.enabled);
     const hasTargetField = body !== null && "targetGroupName" in body;
     const cleanTarget = hasTargetField ? String(body?.targetGroupName || "").trim() : undefined;
+    // If Admin explicitly merges a category into a target group, auto-enable it so products appear immediately
+    const enabled = hasTargetField && cleanTarget ? true : Boolean(body?.enabled);
 
     if (!categoryKey) {
       return NextResponse.json(

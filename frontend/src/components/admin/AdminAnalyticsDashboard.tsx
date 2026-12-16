@@ -173,7 +173,12 @@ export function AdminAnalyticsDashboard({
         ? `${revLinePath} L${points[points.length - 1].cx.toFixed(1)},${baselineY} L${points[0].cx.toFixed(1)},${baselineY} Z`
         : "";
 
-    const labelStep = n <= 10 ? 1 : n <= 20 ? 2 : n <= 35 ? 4 : Math.ceil(n / 10);
+    const minLabelGapPx = 46;
+    const minStepByWidth = Math.max(1, Math.ceil(minLabelGapPx / Math.max(1, slotW)));
+    const labelStep = Math.max(
+      minStepByWidth,
+      n <= 10 ? 1 : n <= 20 ? 2 : n <= 35 ? 4 : Math.ceil(n / 10)
+    );
 
     return {
       width,
@@ -395,9 +400,19 @@ export function AdminAnalyticsDashboard({
             gap: 10,
           }}
         >
-          <div>
+          <div style={{ minWidth: 0, flex: "1 1 320px" }}>
             <h3 style={{ fontSize: 15.5, fontWeight: 800 }}>Biểu đồ Doanh thu &amp; Lợi nhuận theo ngày</h3>
-            <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 4, fontSize: 12 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 14,
+                marginTop: 6,
+                fontSize: 12,
+                minHeight: 28,
+                flexWrap: "wrap",
+              }}
+            >
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--text-secondary)" }}>
                 <span style={{ width: 10, height: 10, borderRadius: 3, background: "#00e676", display: "inline-block" }} />
                 Doanh thu
@@ -406,12 +421,35 @@ export function AdminAnalyticsDashboard({
                 <span style={{ width: 10, height: 10, borderRadius: 3, background: "#38bdf8", display: "inline-block" }} />
                 Lợi nhuận
               </span>
-              {activeHoverPoint && (
-                <span className="status-chip" style={{ fontSize: 11.5 }}>
-                  {activeHoverPoint.label}: <strong>{formatVnd(activeHoverPoint.revenue)}</strong> • Lãi{" "}
-                  <strong>+{formatVnd(activeHoverPoint.profit)}</strong> ({activeHoverPoint.orders} đơn)
-                </span>
-              )}
+              <div
+                style={{
+                  height: 26,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  padding: activeHoverPoint ? "0 10px" : "0 2px",
+                  borderRadius: 999,
+                  fontSize: 11.5,
+                  whiteSpace: "nowrap",
+                  border: activeHoverPoint
+                    ? "1px solid rgba(34, 197, 94, 0.35)"
+                    : "1px solid transparent",
+                  background: activeHoverPoint ? "rgba(34, 197, 94, 0.1)" : "transparent",
+                  color: activeHoverPoint ? "var(--text-primary)" : "var(--text-muted)",
+                  transition: "background 0.12s ease, border-color 0.12s ease",
+                }}
+              >
+                {activeHoverPoint ? (
+                  <>
+                    {activeHoverPoint.label}:&nbsp;
+                    <strong style={{ color: "#4ade80" }}>{formatVnd(activeHoverPoint.revenue)}</strong>
+                    &nbsp;• Lãi&nbsp;
+                    <strong style={{ color: "#38bdf8" }}>+{formatVnd(activeHoverPoint.profit)}</strong>
+                    &nbsp;({activeHoverPoint.orders} đơn)
+                  </>
+                ) : (
+                  "Di chuột vào biểu đồ để xem chi tiết từng ngày"
+                )}
+              </div>
             </div>
           </div>
 
@@ -573,8 +611,11 @@ export function AdminAnalyticsDashboard({
 
               {/* X-Axis Date Labels + Invisible Hover Hit Zones */}
               {chartLayout.points.map((p) => {
-                const showLabel =
-                  p.idx % chartLayout.labelStep === 0 || p.idx === chartLayout.points.length - 1;
+                const lastPoint = chartLayout.points[chartLayout.points.length - 1];
+                const isLast = p.idx === chartLayout.points.length - 1;
+                const tooCloseToLast =
+                  !isLast && lastPoint && Math.abs(lastPoint.cx - p.cx) < 46;
+                const showLabel = isLast || (p.idx % chartLayout.labelStep === 0 && !tooCloseToLast);
                 return (
                   <g key={`hit-${p.date}`}>
                     {showLabel && (

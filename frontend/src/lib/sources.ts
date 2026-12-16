@@ -155,7 +155,7 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
   try {
     const [{ status, data }, filterOverrides] = await Promise.all([
       callAltivox("/catalog", { method: "GET" }),
-      getSourceCategoryFilterMap(),
+      getSourceCategoryFilterMap(true),
     ]);
     if (status < 200 || status >= 300 || !data || typeof data !== "object") {
       return loadSourceLastGood("ALTIVOX");

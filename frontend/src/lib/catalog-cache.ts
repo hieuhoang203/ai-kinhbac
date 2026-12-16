@@ -15,6 +15,7 @@ import { clearSourceCategoryFilterCache } from "@/lib/source-category-filters";
 import type { SourceCategory, SourceProduct } from "@/types";
 
 const REDIS_CATALOG_KEY = "aishop:catalog:altivox:v9";
+const REDIS_CATALOG_VERSION_KEY = "aishop:catalog:version:v1";
 const REDIS_CATALOG_TTL_SEC = 120;
 
 interface RawCatalogCache {
@@ -24,6 +25,7 @@ interface RawCatalogCache {
     products: SourceProduct[];
   };
   fetchedAt: number;
+  version?: string | null;
 }
 
 const CATALOG_TTL_MS = 60_000; // Fresh for 60s
@@ -46,7 +48,10 @@ async function fetchRawCatalogFromSources(): Promise<RawCatalogCache | null> {
 
   globalThis.__aishopCatalogInflight = (async () => {
     try {
-      const merged = await fetchAllSourcesCatalog();
+      const [merged, currentVersion] = await Promise.all([
+        fetchAllSourcesCatalog(),
+        redisGetJson<string>(REDIS_CATALOG_VERSION_KEY).catch(() => null),
+      ]);
       if (merged.success) {
         const entry: RawCatalogCache = {
           data: {
@@ -55,6 +60,7 @@ async function fetchRawCatalogFromSources(): Promise<RawCatalogCache | null> {
             products: merged.products,
           },
           fetchedAt: Date.now(),
+          version: currentVersion ?? null,
         };
         globalThis.__aishopRawCatalogCache = entry;
         void redisSetJson(REDIS_CATALOG_KEY, entry, REDIS_CATALOG_TTL_SEC);
@@ -87,7 +93,19 @@ export async function getRawCatalogCached(forceRefresh = false): Promise<{
   categories: SourceCategory[];
   products: SourceProduct[];
 } | null> {
-  const cached = globalThis.__aishopRawCatalogCache;
+  let cached = globalThis.__aishopRawCatalogCache;
+
+  // Cross-instance invalidation check: if Admin toggled/merged categories on another
+  // serverless instance, REDIS_CATALOG_VERSION_KEY will have advanced -> drop stale L1 RAM immediately.
+  if (!forceRefresh && cached) {
+    const sharedVersion = await redisGetJson<string>(REDIS_CATALOG_VERSION_KEY).catch(() => null);
+    if (sharedVersion && sharedVersion !== (cached.version ?? null)) {
+      globalThis.__aishopRawCatalogCache = undefined;
+      clearSourceCategoryFilterCache();
+      cached = undefined;
+    }
+  }
+
   const age = cached ? Date.now() - cached.fetchedAt : Infinity;
 
   // L1 RAM fresh hit -> instant (<1ms)
@@ -235,7 +253,9 @@ export async function invalidateCatalogCache(): Promise<void> {
   globalThis.__aishopRawCatalogCache = undefined;
   clearSourceLastGoodCache();
   clearSourceCategoryFilterCache();
+  const nextVersion = String(Date.now());
   await Promise.allSettled([
+    redisSetJson(REDIS_CATALOG_VERSION_KEY, nextVersion, 86_400),
     redisDel(REDIS_CATALOG_KEY),
     redisDel("aishop:source:lastgood:v1:ALTIVOX"),
   ]);
