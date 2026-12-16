@@ -356,6 +356,7 @@ export default function AdminPricingPage() {
   const [altivoxCatSearch, setAltivoxCatSearch] = useState("");
   const [altivoxCatFilter, setAltivoxCatFilter] = useState<"ALL" | "ENABLED" | "DISABLED">("ALL");
   const [altivoxCatPage, setAltivoxCatPage] = useState(1);
+  const [isAltivoxPanelOpen, setIsAltivoxPanelOpen] = useState(false);
   const [isLoadingAltivoxCats, setIsLoadingAltivoxCats] = useState(false);
   const [togglingAltivoxKey, setTogglingAltivoxKey] = useState<string | null>(null);
   const [sourceLogs, setSourceLogs] = useState<AdminSourceLogRow[]>([]);
@@ -2220,39 +2221,73 @@ export default function AdminPricingPage() {
         {/* TAB: PRODUCT CATEGORIES (LOẠI SẢN PHẨM) */}
         {activeTab === "categories" && (
           <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            {/* Dynamic Altivox Source Category Toggles */}
-            <div className="panel-card" style={{ gap: 12, borderColor: "var(--border-strong)" }}>
+            {/* Dynamic Altivox Source Category Toggles (Collapsible) */}
+            <div className="panel-card" style={{ gap: isAltivoxPanelOpen ? 12 : 0, borderColor: "var(--border-strong)" }}>
               <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setIsAltivoxPanelOpen((v) => !v)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setIsAltivoxPanelOpen((v) => !v);
+                  }
+                }}
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
                   flexWrap: "wrap",
-                  gap: 8,
+                  gap: 10,
+                  cursor: "pointer",
+                  userSelect: "none",
                 }}
               >
-                <div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <h2 style={{ fontSize: 16, fontWeight: 800 }}>
-                    Bật / Tắt danh mục lấy từ kho Altivox
+                    Bật / Tắt &amp; Gộp danh mục từ kho Altivox
                   </h2>
-                  <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                    Gạt bật bất kỳ danh mục nào bên kho Altivox để tự động đồng bộ lên Mini App
-                    &amp; bản Web. Điền cùng tên vào ô <strong>Gộp vào nhóm</strong> (vd:{" "}
-                    <code>Claude</code>, <code>ChatGPT</code>) để gộp nhiều danh mục thành 1 nhóm
-                    (bỏ trống để giữ nguyên tên gốc).
-                  </p>
+                  {altivoxCats.length > 0 && (
+                    <span className="status-chip" style={{ fontSize: 11.5 }}>
+                      Đang bật {altivoxCats.filter((c) => c.enabled).length} / {altivoxCats.length}
+                    </span>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ height: 34, padding: "0 12px", fontSize: 12 }}
-                  disabled={isLoadingAltivoxCats}
-                  onClick={loadAltivoxCategories}
+
+                <div
+                  style={{ display: "flex", alignItems: "center", gap: 8 }}
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  <RefreshCw size={13} />{" "}
-                  {isLoadingAltivoxCats ? "Đang quét kho..." : "Quét lại kho Altivox"}
-                </button>
+                  {isAltivoxPanelOpen && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ height: 34, padding: "0 12px", fontSize: 12 }}
+                      disabled={isLoadingAltivoxCats}
+                      onClick={loadAltivoxCategories}
+                    >
+                      <RefreshCw size={13} />{" "}
+                      {isLoadingAltivoxCats ? "Đang quét..." : "Quét lại kho"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ height: 34, padding: "0 12px", fontSize: 12 }}
+                    onClick={() => setIsAltivoxPanelOpen((v) => !v)}
+                  >
+                    {isAltivoxPanelOpen ? "Thu gọn ▴" : "Mở rộng ▾"}
+                  </button>
+                </div>
               </div>
+
+              {isAltivoxPanelOpen && (
+                <>
+                  <p style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                    Gạt bật bất kỳ danh mục nào bên kho Altivox để tự động đồng bộ lên Mini App
+                    &amp; bản Web. Chọn ô <strong>Gộp vào nhóm hiển thị</strong> để gộp nhiều danh
+                    mục thành 1 nhóm (chọn &ldquo;Giữ nguyên&rdquo; để tách lại).
+                  </p>
 
               <div
                 style={{
@@ -2481,6 +2516,8 @@ export default function AdminPricingPage() {
                   </>
                 );
               })()}
+                </>
+              )}
             </div>
 
             {/* Create new category form */}
