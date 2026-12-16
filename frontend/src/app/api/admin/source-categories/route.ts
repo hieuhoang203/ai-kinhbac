@@ -18,6 +18,7 @@ export interface AltivoxCategoryToggleItem {
   productCount: number;
   inStockCount: number;
   enabled: boolean;
+  targetGroupName: string;
   isCustomOverride: boolean;
 }
 
@@ -76,16 +77,16 @@ export async function GET(req: NextRequest) {
 
     const categories: AltivoxCategoryToggleItem[] = Array.from(grouped.values())
       .map((g) => {
-        const hasOverride = overrides.has(g.categoryKey);
-        const enabled = hasOverride
-          ? Boolean(overrides.get(g.categoryKey))
-          : g.defaultAllowedCount > 0;
+        const rule = overrides.get(g.categoryKey);
+        const hasOverride = rule !== undefined;
+        const enabled = hasOverride ? rule.enabled : g.defaultAllowedCount > 0;
         return {
           categoryKey: g.categoryKey,
           displayName: g.displayName,
           productCount: g.productCount,
           inStockCount: g.inStockCount,
           enabled,
+          targetGroupName: rule?.targetGroupName || "",
           isCustomOverride: hasOverride,
         };
       })
@@ -115,11 +116,14 @@ export async function PATCH(req: NextRequest) {
       categoryKey?: string;
       displayName?: string;
       enabled?: boolean;
+      targetGroupName?: string | null;
     } | null;
 
     const categoryKey = String(body?.categoryKey || "").trim();
     const displayName = String(body?.displayName || categoryKey).trim();
     const enabled = Boolean(body?.enabled);
+    const hasTargetField = body !== null && "targetGroupName" in body;
+    const cleanTarget = hasTargetField ? String(body?.targetGroupName || "").trim() : undefined;
 
     if (!categoryKey) {
       return NextResponse.json(
@@ -128,17 +132,29 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    await upsertSourceCategoryFilter({ categoryKey, displayName, enabled });
+    await upsertSourceCategoryFilter({
+      categoryKey,
+      displayName,
+      enabled,
+      targetGroupName: hasTargetField ? cleanTarget || null : undefined,
+    });
     await invalidateCatalogCache();
+
+    const message = hasTargetField
+      ? cleanTarget
+        ? `Đã gộp "${displayName}" vào nhóm "${cleanTarget}"!`
+        : `Đã tách "${displayName}" về nhóm gốc!`
+      : enabled
+        ? `Đã BẬT lấy danh mục "${displayName}" từ Altivox!`
+        : `Đã TẮT danh mục "${displayName}" khỏi cửa hàng!`;
 
     return NextResponse.json({
       success: true,
       categoryKey,
       displayName,
       enabled,
-      message: enabled
-        ? `Đã BẬT lấy danh mục "${displayName}" từ Altivox!`
-        : `Đã TẮT danh mục "${displayName}" khỏi cửa hàng!`,
+      targetGroupName: cleanTarget ?? "",
+      message,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Không thể cập nhật trạng thái danh mục";

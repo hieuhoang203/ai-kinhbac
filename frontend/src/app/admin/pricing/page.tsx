@@ -348,9 +348,11 @@ export default function AdminPricingPage() {
       productCount: number;
       inStockCount: number;
       enabled: boolean;
+      targetGroupName: string;
       isCustomOverride: boolean;
     }>
   >([]);
+  const [altivoxGroupDrafts, setAltivoxGroupDrafts] = useState<Record<string, string>>({});
   const [altivoxCatSearch, setAltivoxCatSearch] = useState("");
   const [altivoxCatFilter, setAltivoxCatFilter] = useState<"ALL" | "ENABLED" | "DISABLED">("ALL");
   const [altivoxCatPage, setAltivoxCatPage] = useState(1);
@@ -546,11 +548,17 @@ export default function AdminPricingPage() {
           productCount: number;
           inStockCount: number;
           enabled: boolean;
+          targetGroupName: string;
           isCustomOverride: boolean;
         }>;
       } | null;
       if (res.ok && json?.success && Array.isArray(json.categories)) {
         setAltivoxCats(json.categories);
+        const drafts: Record<string, string> = {};
+        for (const c of json.categories) {
+          drafts[c.categoryKey] = c.targetGroupName || "";
+        }
+        setAltivoxGroupDrafts(drafts);
       }
     } catch {
       // keep previous list on transient error
@@ -601,6 +609,51 @@ export default function AdminPricingPage() {
       }
     } catch {
       showToast("Lỗi kết nối khi cập nhật danh mục Altivox");
+    } finally {
+      setTogglingAltivoxKey(null);
+    }
+  };
+
+  const handleSaveAltivoxCategoryGroup = async (item: {
+    categoryKey: string;
+    displayName: string;
+    enabled: boolean;
+  }) => {
+    const targetGroupName = (altivoxGroupDrafts[item.categoryKey] ?? "").trim();
+    setTogglingAltivoxKey(item.categoryKey);
+    try {
+      const res = await fetch("/api/admin/source-categories", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          categoryKey: item.categoryKey,
+          displayName: item.displayName,
+          enabled: item.enabled,
+          targetGroupName,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        message?: string;
+      } | null;
+      if (res.ok && json?.success) {
+        setAltivoxCats((prev) =>
+          prev.map((c) =>
+            c.categoryKey === item.categoryKey
+              ? { ...c, targetGroupName, isCustomOverride: true }
+              : c
+          )
+        );
+        showToast(json.message || "Đã cập nhật nhóm gộp!");
+        await loadAllAdminData();
+      } else {
+        showToast(json?.message || "Không thể lưu nhóm gộp");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi lưu nhóm gộp");
     } finally {
       setTogglingAltivoxKey(null);
     }
@@ -2177,8 +2230,10 @@ export default function AdminPricingPage() {
                     Bật / Tắt danh mục lấy từ kho Altivox
                   </h2>
                   <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                    Gạt bật bất kỳ danh mục nào bên kho Altivox để tự động đồng bộ sản phẩm lên Mini
-                    App &amp; bản Web ngay lập tức (không cần sửa code).
+                    Gạt bật bất kỳ danh mục nào bên kho Altivox để tự động đồng bộ lên Mini App
+                    &amp; bản Web. Điền cùng tên vào ô <strong>Gộp vào nhóm</strong> (vd:{" "}
+                    <code>Claude</code>, <code>ChatGPT</code>) để gộp nhiều danh mục thành 1 nhóm
+                    (bỏ trống để giữ nguyên tên gốc).
                   </p>
                 </div>
                 <button
@@ -2278,24 +2333,38 @@ export default function AdminPricingPage() {
 
                 return (
                   <>
+                    <datalist id="altivox-group-suggestions">
+                      {Array.from(
+                        new Set([
+                          ...altivoxCats.map((c) => c.targetGroupName || c.displayName),
+                          ...categories.map((c) => c.name),
+                        ])
+                      )
+                        .filter(Boolean)
+                        .map((name) => (
+                          <option key={name} value={name} />
+                        ))}
+                    </datalist>
+
                     <div
                       style={{
                         display: "grid",
-                        gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+                        gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
                         gap: 10,
                       }}
                     >
                       {paged.map((item) => {
                         const isBusy = togglingAltivoxKey === item.categoryKey;
+                        const draftGroup = altivoxGroupDrafts[item.categoryKey] ?? "";
+                        const groupDirty = draftGroup.trim() !== (item.targetGroupName || "");
                         return (
                           <div
                             key={item.categoryKey}
                             className="hero-stat-box"
                             style={{
                               display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: 10,
+                              flexDirection: "column",
+                              gap: 9,
                               padding: "11px 12px",
                               borderColor: item.enabled
                                 ? "var(--border-strong)"
@@ -2303,47 +2372,105 @@ export default function AdminPricingPage() {
                               opacity: item.enabled ? 1 : 0.78,
                             }}
                           >
-                            <div style={{ minWidth: 0 }}>
-                              <div
-                                style={{
-                                  fontSize: 13.5,
-                                  fontWeight: 800,
-                                  whiteSpace: "nowrap",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                }}
-                                title={item.displayName}
-                              >
-                                {item.displayName}
-                              </div>
-                              <div style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                                {item.productCount} SP •{" "}
-                                <span
-                                  style={{
-                                    color:
-                                      item.inStockCount > 0 ? "var(--green-bright)" : "#f87171",
-                                  }}
-                                >
-                                  {item.inStockCount} còn hàng
-                                </span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleToggleAltivoxCategory(item)}
-                              className={item.enabled ? "btn-primary" : "btn-secondary"}
+                            <div
                               style={{
-                                width: "auto",
-                                height: 32,
-                                padding: "0 12px",
-                                fontSize: 12,
-                                borderRadius: 999,
-                                flexShrink: 0,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 10,
                               }}
                             >
-                              {isBusy ? "..." : item.enabled ? "Đang bật" : "Đang tắt"}
-                            </button>
+                              <div style={{ minWidth: 0 }}>
+                                <div
+                                  style={{
+                                    fontSize: 13.5,
+                                    fontWeight: 800,
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                  }}
+                                  title={item.displayName}
+                                >
+                                  {item.displayName}
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: 11.5,
+                                    color: "var(--text-secondary)",
+                                    marginTop: 2,
+                                  }}
+                                >
+                                  {item.productCount} SP •{" "}
+                                  <span
+                                    style={{
+                                      color:
+                                        item.inStockCount > 0 ? "var(--green-bright)" : "#f87171",
+                                    }}
+                                  >
+                                    {item.inStockCount} còn hàng
+                                  </span>
+                                  {item.targetGroupName && (
+                                    <span
+                                      style={{
+                                        color: "var(--green-neon)",
+                                        fontWeight: 700,
+                                      }}
+                                    >
+                                      {" "}
+                                      • → {item.targetGroupName}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleToggleAltivoxCategory(item)}
+                                className={item.enabled ? "btn-primary" : "btn-secondary"}
+                                style={{
+                                  width: "auto",
+                                  height: 32,
+                                  padding: "0 12px",
+                                  fontSize: 12,
+                                  borderRadius: 999,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {isBusy ? "..." : item.enabled ? "Đang bật" : "Đang tắt"}
+                              </button>
+                            </div>
+
+                            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                              <input
+                                type="text"
+                                list="altivox-group-suggestions"
+                                className="search-input"
+                                style={{ height: 32, fontSize: 12, padding: "0 10px", flex: 1 }}
+                                placeholder="Gộp vào nhóm... (để trống = gốc)"
+                                value={draftGroup}
+                                onChange={(e) =>
+                                  setAltivoxGroupDrafts((prev) => ({
+                                    ...prev,
+                                    [item.categoryKey]: e.target.value,
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className={groupDirty ? "btn-primary" : "btn-secondary"}
+                                disabled={isBusy || !groupDirty}
+                                style={{
+                                  width: "auto",
+                                  height: 32,
+                                  padding: "0 10px",
+                                  fontSize: 11.5,
+                                  whiteSpace: "nowrap",
+                                }}
+                                onClick={() => handleSaveAltivoxCategoryGroup(item)}
+                              >
+                                Lưu nhóm
+                              </button>
+                            </div>
                           </div>
                         );
                       })}

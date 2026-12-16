@@ -3,6 +3,7 @@ import { normalizeSupplierDelivery } from "@/lib/delivery-normalizer";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
 import { logSourceApiCall, safeHeaders } from "@/lib/source-api-log";
 import {
+  buildTargetGroupOverride,
   getSourceCategoryFilterMap,
   isDefaultAltivoxProductAllowed,
   normalizeAltivoxProductCategory,
@@ -167,13 +168,18 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
     const list = parsed.products
       .filter((p) => {
         const norm = normalizeAltivoxProductCategory(p);
-        if (filterOverrides.has(norm.key)) {
-          return filterOverrides.get(norm.key) === true;
+        const rule = filterOverrides.get(norm.key);
+        if (rule !== undefined) {
+          return rule.enabled === true;
         }
         return isDefaultAltivoxProductAllowed(p);
       })
       .map((p) => {
         const norm = normalizeAltivoxProductCategory(p);
+        const rule = filterOverrides.get(norm.key);
+        const categoryFields = rule?.targetGroupName
+          ? buildTargetGroupOverride(rule.targetGroupName)
+          : norm.overrideFields;
         const warrantySpec = parseWarrantySpec({
           productName: p.name || p.nameRaw,
           warrantyPolicy: p.warrantyPolicy,
@@ -182,7 +188,7 @@ async function fetchAltivoxProducts(): Promise<SourceProduct[]> {
         });
         return {
           ...p,
-          ...norm.overrideFields,
+          ...categoryFields,
           warrantyPolicy: warrantySpec.code,
           warrantyDays: warrantySpec.warrantyDays,
           sourceCode: "ALTIVOX" as const,
