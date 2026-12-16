@@ -773,7 +773,27 @@ button {
   gap: 10px;
 }
 
-/* Form Controls */
+/* Form Controls (Polished SaaS inputs, selects & number fields) */
+html {
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -787,19 +807,170 @@ button {
 }
 
 .field input,
-.field textarea {
+.field textarea,
+.field select,
+.ui-select {
   width: 100%;
-  padding: 12px 14px;
+  padding: 10px 14px;
   border-radius: var(--radius-sm);
-  background: var(--bg-card);
+  background: rgba(11, 20, 15, 0.92);
   border: 1px solid var(--border-subtle);
-  font-size: 14px;
+  font-size: 13.5px;
+  color: var(--text-primary);
   outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.field input,
+.field select,
+.ui-select {
+  height: 42px;
+}
+
+.field input:hover,
+.field textarea:hover,
+.field select:hover,
+.ui-select:hover {
+  border-color: rgba(0, 230, 118, 0.35);
 }
 
 .field input:focus,
-.field textarea:focus {
+.field textarea:focus,
+.field select:focus,
+.ui-select:focus {
   border-color: var(--green-primary);
+  box-shadow: 0 0 0 3px rgba(0, 230, 118, 0.14);
+  background: rgba(13, 25, 18, 0.98);
+}
+
+.field select,
+.ui-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 36px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2386efac' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 15px 15px;
+}
+
+.field select option,
+.ui-select option {
+  background: #0c1711;
+  color: #f0fdf4;
+}
+
+html[data-theme="light"] .field input,
+html[data-theme="light"] .field textarea,
+html[data-theme="light"] .field select,
+html[data-theme="light"] .ui-select {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+html[data-theme="light"] .field select option,
+html[data-theme="light"] .ui-select option {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+/* Tactile SaaS Toggle Switch */
+.ui-switch {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  flex-shrink: 0;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ui-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease;
+}
+
+.ui-switch.on {
+  background: rgba(0, 230, 118, 0.22);
+  border-color: var(--green-primary);
+  box-shadow: 0 0 12px rgba(0, 230, 118, 0.28);
+}
+
+.ui-switch.on::after {
+  transform: translateX(20px);
+  background: var(--green-neon);
+}
+
+.ui-switch:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+/* Clean Structured Admin Category Table-List */
+.admin-cat-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(6, 12, 9, 0.55);
+}
+
+.admin-cat-head,
+.admin-cat-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.3fr) minmax(190px, 1fr) 110px;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 16px;
+}
+
+.admin-cat-head {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.admin-cat-row {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  transition: background-color 0.14s ease;
+}
+
+.admin-cat-row:last-child {
+  border-bottom: none;
+}
+
+.admin-cat-row:hover {
+  background: rgba(0, 230, 118, 0.035);
+}
+
+@media (max-width: 720px) {
+  .admin-cat-head {
+    display: none;
+  }
+  .admin-cat-row {
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+    padding: 12px;
+  }
+  .admin-cat-row-merge {
+    grid-column: 1 / -1;
+  }
 }
 
 /* Cards for Orders & Profile */
