@@ -38,6 +38,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { ClampedText } from "@/components/ui/ClampedText";
 import { AccountCredentialsBox } from "@/components/ui/AccountCredentialsBox";
 import { AdminAnalyticsDashboard } from "@/components/admin/AdminAnalyticsDashboard";
+import { ScheduledNotificationsCard } from "@/components/admin/ScheduledNotificationsCard";
 
 const ADMIN_PAGE_SIZE = 5;
 const CUSTOMERS_QR_PAGE_SIZE = 6;
@@ -67,13 +68,19 @@ const TONE_ACCENT: Record<ChipTone, string> = {
 };
 
 function paymentStatusMeta(status: string): { label: string; tone: ChipTone } {
-  switch (status) {
+  switch (String(status || "").toUpperCase()) {
     case "PAID":
       return { label: "Đã thanh toán", tone: "success" };
     case "PENDING":
       return { label: "Chờ thanh toán", tone: "warning" };
+    case "PROCESSING":
+      return { label: "Đang xử lý", tone: "info" };
     case "CANCELLED":
       return { label: "Đã hủy", tone: "danger" };
+    case "FAILED":
+      return { label: "Thất bại", tone: "danger" };
+    case "REFUNDED":
+      return { label: "Đã hoàn tiền", tone: "purple" };
     case "EXPIRED":
       return { label: "Hết hạn TT", tone: "neutral" };
     default:
@@ -371,6 +378,9 @@ export default function AdminPricingPage() {
   const [isCouponModalOpen, setIsCouponModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
+  const [hideUnpaidOrders, setHideUnpaidOrders] = useState(true);
+  const [hideUnpaidTx, setHideUnpaidTx] = useState(true);
+  const [isCleaningExpired, setIsCleaningExpired] = useState(false);
   const [newCouponExpires, setNewCouponExpires] = useState("");
   const [newCouponDesc, setNewCouponDesc] = useState("");
   const [isCreatingCoupon, setIsCreatingCoupon] = useState(false);
@@ -1416,10 +1426,91 @@ export default function AdminPricingPage() {
     }
   };
 
+  const handleCleanupExpiredOrders = async () => {
+    if (
+      !window.confirm(
+        "Dọn sạch toàn bộ đơn hàng & giao dịch đã hết hạn (chưa thanh toán quá 10 phút)?\n\nLưu ý: Các đơn đã thanh toán (PAID) sẽ được bảo vệ tuyệt đối, không bị ảnh hưởng."
+      )
+    ) {
+      return;
+    }
+    setIsCleaningExpired(true);
+    try {
+      const res = await fetch("/api/admin/orders?olderThanMinutes=10", {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        message?: string;
+      } | null;
+      if (res.ok && json?.success) {
+        showToast(json.message || "Đã dọn đơn hết hạn!");
+        await loadAllAdminData();
+      } else {
+        showToast(json?.message || "Không thể dọn đơn hết hạn");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi dọn đơn hết hạn");
+    } finally {
+      setIsCleaningExpired(false);
+    }
+  };
+
+  const abandonedOrderCount = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          (o.payment_status === "PENDING" ||
+            o.payment_status === "EXPIRED" ||
+            o.payment_status === "CANCELLED") &&
+          o.fulfillment_status === "PENDING"
+      ).length,
+    [orders]
+  );
+
+  const expiredOrderCount = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          (o.payment_status === "EXPIRED" || o.payment_status === "CANCELLED") &&
+          o.fulfillment_status === "PENDING"
+      ).length,
+    [orders]
+  );
+
+  const abandonedTxCount = useMemo(
+    () =>
+      transactions.filter(
+        (t) =>
+          (t.status === "PENDING" || t.status === "EXPIRED" || t.status === "CANCELLED") &&
+          Number(t.amount_paid || 0) === 0
+      ).length,
+    [transactions]
+  );
+
+  const expiredTxCount = useMemo(
+    () =>
+      transactions.filter(
+        (t) =>
+          (t.status === "EXPIRED" || t.status === "CANCELLED") &&
+          Number(t.amount_paid || 0) === 0
+      ).length,
+    [transactions]
+  );
+
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return orders.filter((o) => {
       const matchSheet = selectedSheet === "ALL" || o.sheet_month === selectedSheet;
+      const isAbandoned =
+        (o.payment_status === "PENDING" ||
+          o.payment_status === "EXPIRED" ||
+          o.payment_status === "CANCELLED") &&
+        o.fulfillment_status === "PENDING";
+      if (orderStatusFilter === "ALL" && hideUnpaidOrders && isAbandoned) {
+        return false;
+      }
       const matchStatus =
         orderStatusFilter === "ALL" ||
         o.payment_status === orderStatusFilter ||
@@ -1437,18 +1528,23 @@ export default function AdminPricingPage() {
         String(o.telegram_user_id ?? "").includes(q);
       return matchSheet && matchStatus && matchQ;
     });
-  }, [orders, selectedSheet, orderStatusFilter, searchQuery]);
+  }, [orders, selectedSheet, orderStatusFilter, hideUnpaidOrders, searchQuery]);
 
   const filteredTransactions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return transactions;
-    return transactions.filter(
-      (t) =>
+    return transactions.filter((t) => {
+      const isAbandoned =
+        (t.status === "PENDING" || t.status === "EXPIRED" || t.status === "CANCELLED") &&
+        Number(t.amount_paid || 0) === 0;
+      if (hideUnpaidTx && isAbandoned) return false;
+      if (!q) return true;
+      return (
         t.description.toLowerCase().includes(q) ||
         String(t.payos_order_code).includes(q) ||
         t.status.toLowerCase().includes(q)
-    );
-  }, [transactions, searchQuery]);
+      );
+    });
+  }, [transactions, hideUnpaidTx, searchQuery]);
 
   const filteredCategories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -3279,6 +3375,63 @@ export default function AdminPricingPage() {
               ))}
             </div>
 
+            {/* Clean-view Toggle & Expired Orders Cleanup Bar */}
+            <div
+              className="panel-card"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 10,
+                padding: "10px 14px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hideUnpaidOrders}
+                  className={`ui-switch ${hideUnpaidOrders ? "on" : ""}`}
+                  onClick={() => {
+                    setHideUnpaidOrders((v) => !v);
+                    setOrderPage(1);
+                  }}
+                />
+                <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                  Ẩn đơn chưa thanh toán / hết hạn{" "}
+                  <strong style={{ color: "var(--text-primary)" }}>
+                    ({abandonedOrderCount} đơn)
+                  </strong>
+                  <span style={{ fontSize: 11.5, color: "var(--text-muted)", marginLeft: 6 }}>
+                    • Tự chuyển Hết hạn sau 10p &amp; tự dọn sau 24h
+                  </span>
+                </span>
+              </div>
+
+              {expiredOrderCount > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{
+                    width: "auto",
+                    height: 34,
+                    padding: "0 12px",
+                    fontSize: 12,
+                    borderColor: "rgba(239, 68, 68, 0.35)",
+                    color: "#fca5a5",
+                  }}
+                  disabled={isCleaningExpired}
+                  onClick={handleCleanupExpiredOrders}
+                >
+                  <Trash2 size={13} />
+                  {isCleaningExpired
+                    ? "Đang dọn..."
+                    : `Dọn ${expiredOrderCount} đơn hết hạn`}
+                </button>
+              )}
+            </div>
+
             {filteredOrders.length === 0 ? (
               <div className="panel-card" style={{ textAlign: "center", padding: 36 }}>
                 <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>
@@ -3621,6 +3774,60 @@ export default function AdminPricingPage() {
         {/* TAB 3: PAYOS TRANSACTIONS */}
         {activeTab === "transactions" && (
           <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {/* Clean-view Toggle & Expired Tx Cleanup Bar */}
+            <div
+              className="panel-card"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 10,
+                padding: "12px 16px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hideUnpaidTx}
+                  className={`ui-switch ${hideUnpaidTx ? "on" : ""}`}
+                  onClick={() => {
+                    setHideUnpaidTx((v) => !v);
+                    setTxPage(1);
+                  }}
+                />
+                <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                  Ẩn giao dịch chưa thanh toán / hết hạn{" "}
+                  <strong style={{ color: "var(--text-primary)" }}>
+                    ({abandonedTxCount} GD)
+                  </strong>
+                </span>
+              </div>
+
+              {(expiredTxCount > 0 || expiredOrderCount > 0) && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{
+                    width: "auto",
+                    height: 34,
+                    padding: "0 12px",
+                    fontSize: 12,
+                    borderColor: "rgba(239, 68, 68, 0.35)",
+                    color: "#fca5a5",
+                  }}
+                  disabled={isCleaningExpired}
+                  onClick={handleCleanupExpiredOrders}
+                >
+                  <Trash2 size={13} />
+                  {isCleaningExpired
+                    ? "Đang dọn..."
+                    : `Dọn ${Math.max(expiredTxCount, expiredOrderCount)} GD hết hạn`}
+                </button>
+              )}
+            </div>
+
             {filteredTransactions.length === 0 ? (
               <div className="panel-card" style={{ textAlign: "center", padding: 36 }}>
                 <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>
@@ -3628,42 +3835,64 @@ export default function AdminPricingPage() {
                 </p>
               </div>
             ) : (
-              pagedTransactions.map((tx) => (
-                <div key={tx.id} className="panel-card" style={{ gap: 8 }}>
+              pagedTransactions.map((tx) => {
+                const txMeta = paymentStatusMeta(tx.status);
+                const amountPaid = Number(tx.amount_paid || 0);
+                return (
                   <div
+                    key={tx.id}
+                    className="panel-card"
                     style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      flexWrap: "wrap",
                       gap: 8,
+                      borderLeft: `3px solid ${TONE_ACCENT[txMeta.tone]}`,
                     }}
                   >
-                    <strong style={{ fontSize: 15 }}>{tx.description}</strong>
-                    <span className="status-chip">{tx.status}</span>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 8,
+                      }}
+                    >
+                      <strong style={{ fontSize: 15 }}>{tx.description}</strong>
+                      <span className={`status-chip tone-${txMeta.tone}`}>
+                        {txMeta.label} ({tx.status})
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        gap: 16,
+                        flexWrap: "wrap",
+                        fontSize: 12.5,
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <span>Mã GD: {tx.payos_order_code}</span>
+                      <span>
+                        Số tiền:{" "}
+                        <strong style={{ color: "var(--text-primary)" }}>
+                          {formatVnd(Number(tx.amount))}
+                        </strong>
+                      </span>
+                      <span>
+                        Đã nhận:{" "}
+                        <strong
+                          style={{
+                            color: amountPaid > 0 ? "var(--green-neon)" : "var(--text-muted)",
+                          }}
+                        >
+                          {formatVnd(amountPaid)}
+                        </strong>
+                      </span>
+                      {tx.account_number && <span>STK: {tx.account_number}</span>}
+                      <span>Tạo lúc: {formatDateTime(tx.created_at)}</span>
+                    </div>
                   </div>
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 16,
-                      flexWrap: "wrap",
-                      fontSize: 12.5,
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <span>Mã payOS: {tx.payos_order_code}</span>
-                    <span>
-                      Số tiền:{" "}
-                      <strong style={{ color: "var(--green-neon)" }}>
-                        {formatVnd(Number(tx.amount))}
-                      </strong>
-                    </span>
-                    <span>Đã nhận: {formatVnd(Number(tx.amount_paid))}</span>
-                    {tx.account_number && <span>STK: {tx.account_number}</span>}
-                    <span>Tạo lúc: {formatDateTime(tx.created_at)}</span>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
 
             <Pagination
@@ -3975,6 +4204,12 @@ export default function AdminPricingPage() {
                 <Plus size={16} /> Tạo thông báo mới
               </button>
             </div>
+
+            {/* Recurring Scheduled Notifications (08:00 & 15:00 Kinh Bắc Quan Họ) */}
+            <ScheduledNotificationsCard
+              getAuthHeaders={getAuthHeaders}
+              showToast={showToast}
+            />
 
             {/* Create Notification Modal */}
             {isNotifModalOpen && (

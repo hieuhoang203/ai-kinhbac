@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest } from "@/lib/admin-auth";
 import { dbQuery } from "@/lib/db";
+import { cleanupAbandonedOrders, expireStalePendingOrders } from "@/lib/order-cleanup";
 import { computeWarrantyMetrics, getSheetMonthLabel } from "@/lib/warranty";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,9 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    // Auto-mark abandoned PENDING orders/transactions (> 10 minutes) as EXPIRED
+    await expireStalePendingOrders(10);
+
     const [ordersRes, txRes, statsRes] = await Promise.all([
       dbQuery<{
         id: number;
@@ -172,6 +176,36 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ success: true });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Lỗi cập nhật bảo hành";
+    return NextResponse.json({ success: false, message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  if (!isAdminRequest(req)) {
+    return NextResponse.json(
+      { success: false, message: "Bạn không có quyền dọn đơn hết hạn" },
+      { status: 401 }
+    );
+  }
+
+  try {
+    const rawMins = Number(req.nextUrl.searchParams.get("olderThanMinutes") || 10);
+    const olderThanMinutes = Number.isFinite(rawMins) && rawMins >= 10 ? rawMins : 10;
+
+    await expireStalePendingOrders(10);
+    const { deletedOrders, deletedTxs } = await cleanupAbandonedOrders(olderThanMinutes);
+
+    return NextResponse.json({
+      success: true,
+      deletedOrders,
+      deletedTxs,
+      message:
+        deletedOrders > 0 || deletedTxs > 0
+          ? `Đã dọn sạch ${deletedOrders} đơn hàng & ${deletedTxs} giao dịch hết hạn (chưa thanh toán)!`
+          : "Không có đơn hết hạn nào cần dọn.",
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Không thể dọn đơn hết hạn";
     return NextResponse.json({ success: false, message }, { status: 500 });
   }
 }
