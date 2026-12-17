@@ -38,6 +38,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { ClampedText } from "@/components/ui/ClampedText";
 import { AccountCredentialsBox } from "@/components/ui/AccountCredentialsBox";
 import { ConfirmModal, type ConfirmTone } from "@/components/ui/ConfirmModal";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import { AdminAnalyticsDashboard } from "@/components/admin/AdminAnalyticsDashboard";
 import { ScheduledNotificationsCard } from "@/components/admin/ScheduledNotificationsCard";
 
@@ -2667,23 +2668,25 @@ export default function AdminPricingPage() {
                   <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
                     Lọc trạng thái:
                   </span>
-                  <select
-                    className="ui-select"
+                  <CustomSelect
                     value={altivoxCatFilter}
-                    onChange={(e) => {
-                      setAltivoxCatFilter(e.target.value as "ALL" | "ENABLED" | "DISABLED");
+                    onChange={(val) => {
+                      setAltivoxCatFilter(val as "ALL" | "ENABLED" | "DISABLED");
                       setAltivoxCatPage(1);
                     }}
                     style={{ width: 195, height: 36, fontSize: 12.5 }}
-                  >
-                    <option value="ALL">Tất cả ({altivoxCats.length})</option>
-                    <option value="ENABLED">
-                      Đang bật ({altivoxCats.filter((c) => c.enabled).length})
-                    </option>
-                    <option value="DISABLED">
-                      Đang tắt ({altivoxCats.filter((c) => !c.enabled).length})
-                    </option>
-                  </select>
+                    options={[
+                      { value: "ALL", label: `Tất cả (${altivoxCats.length})` },
+                      {
+                        value: "ENABLED",
+                        label: `Đang bật (${altivoxCats.filter((c) => c.enabled).length})`,
+                      },
+                      {
+                        value: "DISABLED",
+                        label: `Đang tắt (${altivoxCats.filter((c) => !c.enabled).length})`,
+                      },
+                    ]}
+                  />
                 </div>
 
                 <input
@@ -2799,13 +2802,11 @@ export default function AdminPricingPage() {
 
                             {/* Col 2: Merge Group Select (auto-saves on change) */}
                             <div className="admin-cat-row-merge">
-                              <select
-                                className="ui-select"
-                                style={{ height: 36, fontSize: 12.5, padding: "0 32px 0 11px" }}
+                              <CustomSelect
+                                style={{ height: 36, fontSize: 12.5 }}
                                 disabled={isBusy}
                                 value={currentGroup}
-                                onChange={(e) => {
-                                  const val = e.target.value;
+                                onChange={(val) => {
                                   if (val === "__CUSTOM__") {
                                     const custom = window.prompt(
                                       `Nhập tên nhóm mới để gộp "${item.displayName}" vào:`,
@@ -2818,17 +2819,21 @@ export default function AdminPricingPage() {
                                   }
                                   handleSaveAltivoxCategoryGroup(item, val);
                                 }}
-                              >
-                                <option value="">Giữ nguyên ({item.displayName})</option>
-                                {selectOptions
-                                  .filter((opt) => opt !== item.displayName)
-                                  .map((opt) => (
-                                    <option key={opt} value={opt}>
-                                      → Gộp vào: {opt}
-                                    </option>
-                                  ))}
-                                <option value="__CUSTOM__">+ Nhập tên nhóm mới...</option>
-                              </select>
+                                options={[
+                                  { value: "", label: `Giữ nguyên (${item.displayName})` },
+                                  ...selectOptions
+                                    .filter((opt) => opt !== item.displayName)
+                                    .map((opt) => ({
+                                      value: opt,
+                                      label: `→ Gộp vào: ${opt}`,
+                                    })),
+                                  {
+                                    value: "__CUSTOM__",
+                                    label: "+ Nhập tên nhóm mới...",
+                                    accent: "emerald",
+                                  },
+                                ]}
+                              />
                             </div>
 
                             {/* Col 3: Clean iOS-style Toggle Switch */}
@@ -3337,25 +3342,21 @@ export default function AdminPricingPage() {
                 >
                   <CalendarDays size={14} color="var(--green-bright)" /> Kỳ tháng:
                 </span>
-                <select
-                  className="ui-select"
+                <CustomSelect
                   value={selectedSheet}
-                  onChange={(e) => {
-                    setSelectedSheet(e.target.value);
+                  onChange={(val) => {
+                    setSelectedSheet(val);
                     setOrderPage(1);
                   }}
-                  style={{ width: 210, height: 38, fontSize: 13 }}
-                >
-                  {monthlySheets.map((sheet) => {
-                    const count = orders.filter((o) => o.sheet_month === sheet).length;
-                    return (
-                      <option key={sheet} value={sheet}>
-                        {sheet} ({count} đơn)
-                      </option>
-                    );
-                  })}
-                  <option value="ALL">Tất cả tháng ({orders.length} đơn)</option>
-                </select>
+                  style={{ width: 215, height: 38, fontSize: 13 }}
+                  options={[
+                    ...monthlySheets.map((sheet) => {
+                      const count = orders.filter((o) => o.sheet_month === sheet).length;
+                      return { value: sheet, label: `${sheet} (${count} đơn)` };
+                    }),
+                    { value: "ALL", label: `Tất cả tháng (${orders.length} đơn)` },
+                  ]}
+                />
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -3425,21 +3426,18 @@ export default function AdminPricingPage() {
                 >
                   Trạng thái:
                 </span>
-                <select
-                  className="ui-select"
+                <CustomSelect
                   value={orderStatusFilter}
-                  onChange={(e) => {
-                    setOrderStatusFilter(e.target.value);
+                  onChange={(val) => {
+                    setOrderStatusFilter(val);
                     setOrderPage(1);
                   }}
                   style={{ width: 210, height: 38, fontSize: 13 }}
-                >
-                  {ORDER_STATUS_FILTERS.map((st) => (
-                    <option key={st.key} value={st.key}>
-                      {st.label}
-                    </option>
-                  ))}
-                </select>
+                  options={ORDER_STATUS_FILTERS.map((st) => ({
+                    value: st.key,
+                    label: st.label,
+                  }))}
+                />
                 <span className="pill-tag" style={{ fontSize: 11.5 }}>
                   {filteredOrders.length} đơn
                 </span>
@@ -3988,18 +3986,18 @@ export default function AdminPricingPage() {
                   </p>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <select
-                    className="ui-select"
+                  <CustomSelect
                     value={sourceLogFilter}
-                    onChange={(e) => {
-                      setSourceLogFilter(e.target.value as "ALL" | "ALTIVOX");
+                    onChange={(val) => {
+                      setSourceLogFilter(val as "ALL" | "ALTIVOX");
                       setSourceLogPage(1);
                     }}
-                    style={{ width: 150, height: 34, fontSize: 12.5 }}
-                  >
-                    <option value="ALTIVOX">Nguồn: ALTIVOX</option>
-                    <option value="ALL">Tất cả nguồn</option>
-                  </select>
+                    style={{ width: 165, height: 34, fontSize: 12.5 }}
+                    options={[
+                      { value: "ALTIVOX", label: "Nguồn: ALTIVOX" },
+                      { value: "ALL", label: "Tất cả nguồn" },
+                    ]}
+                  />
                   <button
                     type="button"
                     className="btn-secondary"
@@ -4446,11 +4444,12 @@ export default function AdminPricingPage() {
                       {products.length > 0 && (
                         <div className="field">
                           <label>Chọn nhanh sản phẩm (tự điền tồn kho &amp; giá bán)</label>
-                          <select
-                            className="ui-select"
+                          <CustomSelect
                             value={restockProductId}
-                            onChange={(e) => {
-                              const id = e.target.value;
+                            searchable
+                            searchPlaceholder="Tìm tên sản phẩm..."
+                            placeholder="-- Chọn sản phẩm hoặc nhập tay bên dưới --"
+                            onChange={(id) => {
                               setRestockProductId(id);
                               const p = products.find((item) => item.id === id);
                               if (p) {
@@ -4460,14 +4459,15 @@ export default function AdminPricingPage() {
                                 setNotifTitle("Hàng về");
                               }
                             }}
-                          >
-                            <option value="">-- Chọn sản phẩm hoặc nhập tay bên dưới --</option>
-                            {products.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name} (Kho: {p.available ?? "—"} • Giá: {formatVnd(p.sellingPrice)})
-                              </option>
-                            ))}
-                          </select>
+                            options={[
+                              { value: "", label: "-- Chọn sản phẩm hoặc nhập tay bên dưới --" },
+                              ...products.map((p) => ({
+                                value: p.id,
+                                label: p.name,
+                                sublabel: `Kho: ${p.available ?? "—"} • Giá: ${formatVnd(p.sellingPrice)}`,
+                              })),
+                            ]}
+                          />
                         </div>
                       )}
 
