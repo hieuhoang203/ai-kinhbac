@@ -2663,32 +2663,27 @@ export default function AdminPricingPage() {
                   flexWrap: "wrap",
                 }}
               >
-                <div className="category-strip no-scrollbar">
-                  {(
-                    [
-                      { key: "ALL", label: `Tất cả (${altivoxCats.length})` },
-                      {
-                        key: "ENABLED",
-                        label: `Đang bật (${altivoxCats.filter((c) => c.enabled).length})`,
-                      },
-                      {
-                        key: "DISABLED",
-                        label: `Đang tắt (${altivoxCats.filter((c) => !c.enabled).length})`,
-                      },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.key}
-                      type="button"
-                      className={`cat-pill ${altivoxCatFilter === f.key ? "active" : ""}`}
-                      onClick={() => {
-                        setAltivoxCatFilter(f.key);
-                        setAltivoxCatPage(1);
-                      }}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
+                    Lọc trạng thái:
+                  </span>
+                  <select
+                    className="ui-select"
+                    value={altivoxCatFilter}
+                    onChange={(e) => {
+                      setAltivoxCatFilter(e.target.value as "ALL" | "ENABLED" | "DISABLED");
+                      setAltivoxCatPage(1);
+                    }}
+                    style={{ width: 195, height: 36, fontSize: 12.5 }}
+                  >
+                    <option value="ALL">Tất cả ({altivoxCats.length})</option>
+                    <option value="ENABLED">
+                      Đang bật ({altivoxCats.filter((c) => c.enabled).length})
+                    </option>
+                    <option value="DISABLED">
+                      Đang tắt ({altivoxCats.filter((c) => !c.enabled).length})
+                    </option>
+                  </select>
                 </div>
 
                 <input
@@ -3324,29 +3319,43 @@ export default function AdminPricingPage() {
                 alignItems: "center",
                 justifyContent: "space-between",
                 flexWrap: "wrap",
-                gap: 10,
+                gap: 12,
+                padding: "12px 16px",
               }}
             >
-              <div className="category-strip no-scrollbar" style={{ flex: 1 }}>
-                {monthlySheets.map((sheet) => {
-                  const count = orders.filter((o) => o.sheet_month === sheet).length;
-                  return (
-                    <button
-                      key={sheet}
-                      className={`cat-pill ${selectedSheet === sheet ? "active" : ""}`}
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-                      onClick={() => setSelectedSheet(sheet)}
-                    >
-                      <CalendarDays size={13} /> {sheet} ({count})
-                    </button>
-                  );
-                })}
-                <button
-                  className={`cat-pill ${selectedSheet === "ALL" ? "active" : ""}`}
-                  onClick={() => setSelectedSheet("ALL")}
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: "var(--text-secondary)",
+                    whiteSpace: "nowrap",
+                  }}
                 >
-                  Tất cả tháng ({orders.length})
-                </button>
+                  <CalendarDays size={14} color="var(--green-bright)" /> Kỳ tháng:
+                </span>
+                <select
+                  className="ui-select"
+                  value={selectedSheet}
+                  onChange={(e) => {
+                    setSelectedSheet(e.target.value);
+                    setOrderPage(1);
+                  }}
+                  style={{ width: 210, height: 38, fontSize: 13 }}
+                >
+                  {monthlySheets.map((sheet) => {
+                    const count = orders.filter((o) => o.sheet_month === sheet).length;
+                    return (
+                      <option key={sheet} value={sheet}>
+                        {sheet} ({count} đơn)
+                      </option>
+                    );
+                  })}
+                  <option value="ALL">Tất cả tháng ({orders.length} đơn)</option>
+                </select>
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -3393,20 +3402,7 @@ export default function AdminPricingPage() {
               </div>
             </div>
 
-            {/* Status Filter */}
-            <div className="category-strip no-scrollbar">
-              {ORDER_STATUS_FILTERS.map((st) => (
-                <button
-                  key={st.key}
-                  className={`cat-pill ${orderStatusFilter === st.key ? "active" : ""}`}
-                  onClick={() => setOrderStatusFilter(st.key)}
-                >
-                  {st.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Clean-view Toggle & Expired Orders Cleanup Bar */}
+            {/* Unified Filter Select + Clean-view Toggle Bar */}
             <div
               className="panel-card"
               style={{
@@ -3414,53 +3410,83 @@ export default function AdminPricingPage() {
                 alignItems: "center",
                 justifyContent: "space-between",
                 flexWrap: "wrap",
-                gap: 10,
-                padding: "10px 14px",
+                gap: 12,
+                padding: "12px 16px",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={hideUnpaidOrders}
-                  className={`ui-switch ${hideUnpaidOrders ? "on" : ""}`}
-                  onClick={() => {
-                    setHideUnpaidOrders((v) => !v);
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: "var(--text-secondary)",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Trạng thái:
+                </span>
+                <select
+                  className="ui-select"
+                  value={orderStatusFilter}
+                  onChange={(e) => {
+                    setOrderStatusFilter(e.target.value);
                     setOrderPage(1);
                   }}
-                />
-                <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                  Ẩn đơn chưa thanh toán / hết hạn{" "}
-                  <strong style={{ color: "var(--text-primary)" }}>
-                    ({abandonedOrderCount} đơn)
-                  </strong>
-                  <span style={{ fontSize: 11.5, color: "var(--text-muted)", marginLeft: 6 }}>
-                    • Tự chuyển Hết hạn sau 10p &amp; tự dọn sau 24h
-                  </span>
+                  style={{ width: 210, height: 38, fontSize: 13 }}
+                >
+                  {ORDER_STATUS_FILTERS.map((st) => (
+                    <option key={st.key} value={st.key}>
+                      {st.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="pill-tag" style={{ fontSize: 11.5 }}>
+                  {filteredOrders.length} đơn
                 </span>
               </div>
 
-              {expiredOrderCount > 0 && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{
-                    width: "auto",
-                    height: 34,
-                    padding: "0 12px",
-                    fontSize: 12,
-                    borderColor: "rgba(239, 68, 68, 0.35)",
-                    color: "#fca5a5",
-                  }}
-                  disabled={isCleaningExpired}
-                  onClick={handleCleanupExpiredOrders}
-                >
-                  <Trash2 size={13} />
-                  {isCleaningExpired
-                    ? "Đang dọn..."
-                    : `Dọn ${expiredOrderCount} đơn hết hạn`}
-                </button>
-              )}
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={hideUnpaidOrders}
+                    className={`ui-switch ${hideUnpaidOrders ? "on" : ""}`}
+                    onClick={() => {
+                      setHideUnpaidOrders((v) => !v);
+                      setOrderPage(1);
+                    }}
+                  />
+                  <span style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                    Ẩn chưa TT / hết hạn{" "}
+                    <strong style={{ color: "var(--text-primary)" }}>
+                      ({abandonedOrderCount})
+                    </strong>
+                  </span>
+                </div>
+
+                {expiredOrderCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{
+                      width: "auto",
+                      height: 36,
+                      padding: "0 12px",
+                      fontSize: 12,
+                      borderColor: "rgba(239, 68, 68, 0.35)",
+                      color: "#fca5a5",
+                    }}
+                    disabled={isCleaningExpired}
+                    onClick={handleCleanupExpiredOrders}
+                  >
+                    <Trash2 size={13} />
+                    {isCleaningExpired
+                      ? "Đang dọn..."
+                      : `Dọn ${expiredOrderCount} đơn hết hạn`}
+                  </button>
+                )}
+              </div>
             </div>
 
             {filteredOrders.length === 0 ? (
@@ -3961,33 +3987,28 @@ export default function AdminPricingPage() {
                     kho, HTTP...) mà không cần hỏi phía nguồn.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ height: 32, padding: "0 12px", fontSize: 12 }}
-                  onClick={loadSourceLogs}
-                >
-                  <RefreshCw size={14} /> Làm mới
-                </button>
-              </div>
-              <div className="category-strip no-scrollbar">
-                {(
-                  [
-                    { key: "ALTIVOX", label: "ALTIVOX" },
-                    { key: "ALL", label: "Tất cả" },
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.key}
-                    className={`cat-pill ${sourceLogFilter === f.key ? "active" : ""}`}
-                    onClick={() => {
-                      setSourceLogFilter(f.key);
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <select
+                    className="ui-select"
+                    value={sourceLogFilter}
+                    onChange={(e) => {
+                      setSourceLogFilter(e.target.value as "ALL" | "ALTIVOX");
                       setSourceLogPage(1);
                     }}
+                    style={{ width: 150, height: 34, fontSize: 12.5 }}
                   >
-                    {f.label}
+                    <option value="ALTIVOX">Nguồn: ALTIVOX</option>
+                    <option value="ALL">Tất cả nguồn</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ width: "auto", height: 34, padding: "0 12px", fontSize: 12 }}
+                    onClick={loadSourceLogs}
+                  >
+                    <RefreshCw size={14} /> Làm mới
                   </button>
-                ))}
+                </div>
               </div>
             </div>
 
