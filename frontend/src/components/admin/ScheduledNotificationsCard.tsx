@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Clock, Edit3, Plus, Send, Trash2, X } from "lucide-react";
 import { ClampedText } from "@/components/ui/ClampedText";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { formatVnDateTime } from "@/lib/format";
 
 export interface ScheduledNotificationItem {
@@ -29,6 +30,7 @@ export function ScheduledNotificationsCard({ getAuthHeaders, showToast }: Props)
   const [schedules, setSchedules] = useState<ScheduledNotificationItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ScheduledNotificationItem | null>(null);
 
   // Create / Edit Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -180,8 +182,9 @@ export function ScheduledNotificationsCard({ getAuthHeaders, showToast }: Props)
     }
   };
 
-  const handleDelete = async (item: ScheduledNotificationItem) => {
-    if (!window.confirm(`Xóa lịch thông báo "${item.name}"?`)) return;
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    const item = deleteTarget;
     setBusyId(item.id);
     try {
       const res = await fetch(`/api/admin/scheduled-notifications?id=${item.id}`, {
@@ -194,6 +197,7 @@ export function ScheduledNotificationsCard({ getAuthHeaders, showToast }: Props)
       }
     } finally {
       setBusyId(null);
+      setDeleteTarget(null);
     }
   };
 
@@ -380,7 +384,7 @@ export function ScheduledNotificationsCard({ getAuthHeaders, showToast }: Props)
                       }}
                       disabled={isBusy}
                       aria-label="Xóa lịch"
-                      onClick={() => handleDelete(item)}
+                      onClick={() => setDeleteTarget(item)}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -577,6 +581,23 @@ export function ScheduledNotificationsCard({ getAuthHeaders, showToast }: Props)
           </form>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Xóa lịch thông báo định kỳ?"
+        description={
+          deleteTarget
+            ? `Bạn có chắc muốn xóa lịch "${deleteTarget.name}" (${String(
+                deleteTarget.send_hour_vn
+              ).padStart(2, "0")}:${String(deleteTarget.send_minute_vn).padStart(2, "0")} hàng ngày)?`
+            : undefined
+        }
+        confirmLabel="Xóa lịch"
+        tone="danger"
+        isLoading={deleteTarget ? busyId === deleteTarget.id : false}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

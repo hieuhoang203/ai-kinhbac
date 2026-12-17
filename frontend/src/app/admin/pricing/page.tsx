@@ -37,6 +37,7 @@ import { formatVnd } from "@/lib/format";
 import { Pagination } from "@/components/ui/Pagination";
 import { ClampedText } from "@/components/ui/ClampedText";
 import { AccountCredentialsBox } from "@/components/ui/AccountCredentialsBox";
+import { ConfirmModal, type ConfirmTone } from "@/components/ui/ConfirmModal";
 import { AdminAnalyticsDashboard } from "@/components/admin/AdminAnalyticsDashboard";
 import { ScheduledNotificationsCard } from "@/components/admin/ScheduledNotificationsCard";
 
@@ -381,6 +382,14 @@ export default function AdminPricingPage() {
   const [hideUnpaidOrders, setHideUnpaidOrders] = useState(true);
   const [hideUnpaidTx, setHideUnpaidTx] = useState(true);
   const [isCleaningExpired, setIsCleaningExpired] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    description?: string;
+    confirmLabel?: string;
+    tone?: ConfirmTone;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [isConfirmBusy, setIsConfirmBusy] = useState(false);
   const [newCouponExpires, setNewCouponExpires] = useState("");
   const [newCouponDesc, setNewCouponDesc] = useState("");
   const [isCreatingCoupon, setIsCreatingCoupon] = useState(false);
@@ -831,22 +840,27 @@ export default function AdminPricingPage() {
     }
   };
 
-  const handleDeleteCoupon = async (id: number, code: string) => {
-    if (typeof window !== "undefined" && !window.confirm(`Xóa mã giảm giá "${code}"?`)) {
-      return;
-    }
-    try {
-      const res = await fetch(`/api/admin/coupons?id=${id}`, {
-        method: "DELETE",
-        headers: getAuthHeaders(),
-      });
-      if (res.ok) {
-        setCoupons((prev) => prev.filter((c) => c.id !== id));
-        showToast(`Đã xóa mã ${code}`);
-      }
-    } catch {
-      showToast("Không thể xóa mã giảm giá");
-    }
+  const handleDeleteCoupon = (id: number, code: string) => {
+    setConfirmDialog({
+      title: `Xóa mã giảm giá "${code}"?`,
+      description: "Mã giảm giá này sẽ bị xóa vĩnh viễn và khách hàng sẽ không thể áp dụng nữa.",
+      confirmLabel: "Xóa mã",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/admin/coupons?id=${id}`, {
+            method: "DELETE",
+            headers: getAuthHeaders(),
+          });
+          if (res.ok) {
+            setCoupons((prev) => prev.filter((c) => c.id !== id));
+            showToast(`Đã xóa mã ${code}`);
+          }
+        } catch {
+          showToast("Không thể xóa mã giảm giá");
+        }
+      },
+    });
   };
 
   useEffect(() => {
@@ -1071,20 +1085,27 @@ export default function AdminPricingPage() {
     }
   };
 
-  const handleDeleteCategory = async (cat: AdminCategoryRow) => {
-    if (!window.confirm(`Xóa loại sản phẩm "${cat.name}"?`)) return;
-    try {
-      const res = await fetch(`/api/admin/categories?id=${cat.id}`, {
-        method: "DELETE",
-        headers: getAuthHeaders(),
-      });
-      if (res.ok) {
-        showToast(`Đã xóa loại "${cat.name}"`);
-        await loadAllAdminData();
-      }
-    } catch {
-      showToast("Không thể xóa loại sản phẩm");
-    }
+  const handleDeleteCategory = (cat: AdminCategoryRow) => {
+    setConfirmDialog({
+      title: `Xóa loại sản phẩm "${cat.name}"?`,
+      description: "Thao tác này sẽ xóa thẻ danh mục và ảnh bìa kế thừa của loại sản phẩm này.",
+      confirmLabel: "Xóa loại",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/admin/categories?id=${cat.id}`, {
+            method: "DELETE",
+            headers: getAuthHeaders(),
+          });
+          if (res.ok) {
+            showToast(`Đã xóa loại "${cat.name}"`);
+            await loadAllAdminData();
+          }
+        } catch {
+          showToast("Không thể xóa loại sản phẩm");
+        }
+      },
+    });
   };
 
   const handleSave = async () => {
@@ -1147,47 +1168,47 @@ export default function AdminPricingPage() {
     );
   }, [products, searchQuery]);
 
-  const handleRetryFailedOrder = async (order: AdminOrderRow) => {
+  const handleRetryFailedOrder = (order: AdminOrderRow) => {
     const buyerLabel =
       order.customer_name ||
       (order.telegram_username ? `@${order.telegram_username}` : order.telegram_user_id || "Khách hàng");
-    const confirmed =
-      typeof window === "undefined"
-        ? true
-        : window.confirm(
-            `Xác nhận mua lại nguồn Altivox và giao tài khoản cho ĐÚNG khách:\n\n` +
-              `• Mã đơn: ${order.order_code}\n` +
-              `• Sản phẩm: ${order.quantity}x ${order.product_name}\n` +
-              `• Khách nhận: ${buyerLabel}\n` +
-              `• Giá vốn: ${formatVnd(Number(order.total_cost))}`
-          );
-    if (!confirmed) return;
-
-    setRetryingOrderId(order.id);
-    try {
-      const res = await fetch("/api/admin/orders/retry", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...getAuthHeaders(),
-        },
-        body: JSON.stringify({ orderId: order.id }),
-      });
-      const json = (await res.json().catch(() => null)) as {
-        success?: boolean;
-        message?: string;
-      } | null;
-      if (res.ok && json?.success) {
-        showToast(json.message || `Đã mua lại & giao thành công đơn ${order.order_code}`);
-      } else {
-        showToast(json?.message || "Chưa thể mua lại nguồn cho đơn này");
-      }
-      await loadAllAdminData();
-    } catch {
-      showToast("Lỗi kết nối khi gọi lại nguồn giao hàng");
-    } finally {
-      setRetryingOrderId(null);
-    }
+    setConfirmDialog({
+      title: `Mua & giao lại đơn ${order.order_code}?`,
+      description:
+        `Xác nhận mua lại nguồn Altivox và giao tài khoản cho ĐÚNG khách:\n\n` +
+        `• Sản phẩm: ${order.quantity}x ${order.product_name}\n` +
+        `• Khách nhận: ${buyerLabel}\n` +
+        `• Giá vốn: ${formatVnd(Number(order.total_cost))}`,
+      confirmLabel: "Mua & giao ngay",
+      tone: "warning",
+      onConfirm: async () => {
+        setRetryingOrderId(order.id);
+        try {
+          const res = await fetch("/api/admin/orders/retry", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...getAuthHeaders(),
+            },
+            body: JSON.stringify({ orderId: order.id }),
+          });
+          const json = (await res.json().catch(() => null)) as {
+            success?: boolean;
+            message?: string;
+          } | null;
+          if (res.ok && json?.success) {
+            showToast(json.message || `Đã mua lại & giao thành công đơn ${order.order_code}`);
+          } else {
+            showToast(json?.message || "Chưa thể mua lại nguồn cho đơn này");
+          }
+          await loadAllAdminData();
+        } catch {
+          showToast("Lỗi kết nối khi gọi lại nguồn giao hàng");
+        } finally {
+          setRetryingOrderId(null);
+        }
+      },
+    });
   };
 
   const handleAutoRetryAllFailed = async () => {
@@ -1314,19 +1335,27 @@ export default function AdminPricingPage() {
     }
   };
 
-  const handleDeleteNotification = async (id: number) => {
-    try {
-      const res = await fetch(`/api/admin/notifications?id=${id}`, {
-        method: "DELETE",
-        headers: getAuthHeaders(),
-      });
-      if (res.ok) {
-        setNotifications((prev) => prev.filter((n) => n.id !== id));
-        showToast("Đã xóa thông báo");
-      }
-    } catch {
-      showToast("Không thể xóa thông báo");
-    }
+  const handleDeleteNotification = (id: number) => {
+    setConfirmDialog({
+      title: "Xóa thông báo này?",
+      description: "Thông báo sẽ biến mất khỏi danh sách chuông của khách hàng trên Mini App & Web.",
+      confirmLabel: "Xóa thông báo",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/admin/notifications?id=${id}`, {
+            method: "DELETE",
+            headers: getAuthHeaders(),
+          });
+          if (res.ok) {
+            setNotifications((prev) => prev.filter((n) => n.id !== id));
+            showToast("Đã xóa thông báo");
+          }
+        } catch {
+          showToast("Không thể xóa thông báo");
+        }
+      },
+    });
   };
 
   const handleProcessWithdrawal = async (
@@ -1426,35 +1455,37 @@ export default function AdminPricingPage() {
     }
   };
 
-  const handleCleanupExpiredOrders = async () => {
-    if (
-      !window.confirm(
-        "Dọn sạch toàn bộ đơn hàng & giao dịch đã hết hạn (chưa thanh toán quá 10 phút)?\n\nLưu ý: Các đơn đã thanh toán (PAID) sẽ được bảo vệ tuyệt đối, không bị ảnh hưởng."
-      )
-    ) {
-      return;
-    }
-    setIsCleaningExpired(true);
-    try {
-      const res = await fetch("/api/admin/orders?olderThanMinutes=10", {
-        method: "DELETE",
-        headers: getAuthHeaders(),
-      });
-      const json = (await res.json().catch(() => null)) as {
-        success?: boolean;
-        message?: string;
-      } | null;
-      if (res.ok && json?.success) {
-        showToast(json.message || "Đã dọn đơn hết hạn!");
-        await loadAllAdminData();
-      } else {
-        showToast(json?.message || "Không thể dọn đơn hết hạn");
-      }
-    } catch {
-      showToast("Lỗi kết nối khi dọn đơn hết hạn");
-    } finally {
-      setIsCleaningExpired(false);
-    }
+  const handleCleanupExpiredOrders = () => {
+    setConfirmDialog({
+      title: "Dọn đơn & giao dịch hết hạn?",
+      description:
+        "Xóa toàn bộ đơn hàng & giao dịch đã hết hạn (chưa thanh toán quá 10 phút).\n\nLưu ý: Các đơn đã thanh toán (PAID) được bảo vệ tuyệt đối, không bị ảnh hưởng.",
+      confirmLabel: "Dọn ngay",
+      tone: "danger",
+      onConfirm: async () => {
+        setIsCleaningExpired(true);
+        try {
+          const res = await fetch("/api/admin/orders?olderThanMinutes=10", {
+            method: "DELETE",
+            headers: getAuthHeaders(),
+          });
+          const json = (await res.json().catch(() => null)) as {
+            success?: boolean;
+            message?: string;
+          } | null;
+          if (res.ok && json?.success) {
+            showToast(json.message || "Đã dọn đơn hết hạn!");
+            await loadAllAdminData();
+          } else {
+            showToast(json?.message || "Không thể dọn đơn hết hạn");
+          }
+        } catch {
+          showToast("Lỗi kết nối khi dọn đơn hết hạn");
+        } finally {
+          setIsCleaningExpired(false);
+        }
+      },
+    });
   };
 
   const abandonedOrderCount = useMemo(
@@ -5489,6 +5520,28 @@ export default function AdminPricingPage() {
           </div>
         </div>
       </main>
+
+      <ConfirmModal
+        open={Boolean(confirmDialog)}
+        title={confirmDialog?.title || "Xác nhận thao tác"}
+        description={confirmDialog?.description}
+        confirmLabel={confirmDialog?.confirmLabel || "Xác nhận"}
+        tone={confirmDialog?.tone || "danger"}
+        isLoading={isConfirmBusy}
+        onCancel={() => {
+          if (!isConfirmBusy) setConfirmDialog(null);
+        }}
+        onConfirm={async () => {
+          if (!confirmDialog) return;
+          setIsConfirmBusy(true);
+          try {
+            await confirmDialog.onConfirm();
+          } finally {
+            setIsConfirmBusy(false);
+            setConfirmDialog(null);
+          }
+        }}
+      />
     </div>
   );
 }
