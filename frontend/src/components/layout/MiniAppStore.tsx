@@ -34,7 +34,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { useTelegram } from "@/hooks/useTelegram";
+import { openExternalUrl, useTelegram } from "@/hooks/useTelegram";
 import { formatVnDate, formatVnDateTime, formatVnTime, formatVnd } from "@/lib/format";
 import { decodeApiResponse, encryptPayload } from "@/lib/payload-crypto";
 import { parseWarrantySpec } from "@/lib/warranty";
@@ -97,26 +97,38 @@ function formatWarranty(policy?: string | null, productName?: string | null): st
 
 function renderTextWithLinks(text: string) {
   const parts = text.split(/(https?:\/\/[^\s]+)/g);
-  return parts.map((part, idx) =>
-    /^https?:\/\/[^\s]+$/i.test(part) ? (
-      <a
-        key={idx}
-        href={part}
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{
-          color: "var(--green-bright)",
-          textDecoration: "underline",
-          overflowWrap: "anywhere",
-          wordBreak: "break-all",
-        }}
-      >
-        {part}
-      </a>
-    ) : (
-      <span key={idx}>{part}</span>
-    )
-  );
+  return parts.map((part, idx) => {
+    if (!/^https?:\/\/[^\s]+$/i.test(part)) {
+      return <span key={idx}>{part}</span>;
+    }
+    // Strip trailing sentence punctuation like ")", ".", ",", ";" so the URL stays valid
+    const match = part.match(/^(https?:\/\/[^\s]*?)([),.;!?]+)?$/i);
+    const cleanUrl = match?.[1] || part;
+    const trailing = match?.[2] || "";
+    return (
+      <span key={idx}>
+        <a
+          href={cleanUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => {
+            e.preventDefault();
+            openExternalUrl(cleanUrl);
+          }}
+          style={{
+            color: "var(--green-bright)",
+            textDecoration: "underline",
+            overflowWrap: "anywhere",
+            wordBreak: "break-all",
+            cursor: "pointer",
+          }}
+        >
+          {cleanUrl}
+        </a>
+        {trailing}
+      </span>
+    );
+  });
 }
 
 function formatDeliveryMode(mode?: string | null): string {

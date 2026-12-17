@@ -36,7 +36,27 @@ interface TelegramWebApp {
     impactOccurred: (style: "light" | "medium" | "heavy" | "rigid" | "soft") => void;
     notificationOccurred: (type: "error" | "success" | "warning") => void;
   };
+  openLink?: (url: string, options?: { try_instant_view?: boolean }) => void;
   openTelegramLink?: (url: string) => void;
+}
+
+/**
+ * Safely opens external URLs from inside Telegram Mini App (Desktop / Web / Mobile)
+ * without being blocked by Telegram's iframe sandbox or X-Frame-Options headers.
+ */
+export function openExternalUrl(rawUrl: string): void {
+  const url = String(rawUrl || "").trim();
+  if (!url || typeof window === "undefined") return;
+  const webApp = window.Telegram?.WebApp;
+  if (/^https?:\/\/(?:t\.me|telegram\.me)\//i.test(url) && webApp?.openTelegramLink) {
+    webApp.openTelegramLink(url);
+    return;
+  }
+  if (webApp?.openLink) {
+    webApp.openLink(url, { try_instant_view: false });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 declare global {

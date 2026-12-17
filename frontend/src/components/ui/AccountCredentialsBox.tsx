@@ -1,6 +1,7 @@
 "use client";
 
 import { Copy, KeyRound, Mail } from "lucide-react";
+import { openExternalUrl } from "@/hooks/useTelegram";
 
 interface AccountCredentialsBoxProps {
   deliveredText?: string | null;
@@ -123,7 +124,29 @@ export function AccountCredentialsBox({
               margin: 0,
             }}
           >
-            {cleanDelivered}
+            {cleanDelivered.split(/(https?:\/\/[^\s|]+)/g).map((part, idx) =>
+              /^https?:\/\/[^\s|]+$/i.test(part) ? (
+                <a
+                  key={idx}
+                  href={part}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openExternalUrl(part);
+                  }}
+                  style={{
+                    color: "#7dd3fc",
+                    textDecoration: "underline",
+                    cursor: "pointer",
+                  }}
+                >
+                  {part}
+                </a>
+              ) : (
+                <span key={idx}>{part}</span>
+              )
+            )}
           </pre>
         </div>
       )}
