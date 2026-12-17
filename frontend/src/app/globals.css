@@ -1257,6 +1257,18 @@ html[data-theme="light"] .admin-sidebar-btn.active .admin-sidebar-badge {
   min-width: 0;
 }
 
+.admin-main-col .category-strip {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  gap: 8px;
+}
+
+.admin-main-col .category-strip .cat-pill {
+  height: 34px;
+  padding: 0 13px;
+  font-size: 12.5px;
+}
+
 /* =========================================================
    Responsive Layout & Button Alignment Polish
    ========================================================= */
