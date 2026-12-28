@@ -182,7 +182,7 @@ interface AdminPricingProduct {
   id: string;
   name: string;
   category: string;
-  sourceCode?: "ALTIVOX" | "CAT_AI" | "YUMIKO_SHOP" | "MATRIX_DIGITAL" | string;
+  sourceCode?: "ALTIVOX" | "LEHAI" | "CAT_AI" | "YUMIKO_SHOP" | "MATRIX_DIGITAL" | string;
   available: number | null;
   costPrice: number;
   formulaPrice: number;
@@ -405,6 +405,7 @@ export default function AdminPricingPage() {
   const [categories, setCategories] = useState<AdminCategoryRow[]>([]);
   const [altivoxCats, setAltivoxCats] = useState<
     Array<{
+      sourceCode: "ALTIVOX" | "LEHAI" | string;
       categoryKey: string;
       displayName: string;
       productCount: number;
@@ -412,17 +413,29 @@ export default function AdminPricingPage() {
       enabled: boolean;
       targetGroupName: string;
       isCustomOverride: boolean;
+      sampleProducts?: string[];
+    }>
+  >([]);
+  const [sourceScanStatuses, setSourceScanStatuses] = useState<
+    Array<{
+      sourceCode: string;
+      label: string;
+      configured: boolean;
+      ok: boolean;
+      totalProducts: number;
+      error?: string;
     }>
   >([]);
   const [altivoxGroupDrafts, setAltivoxGroupDrafts] = useState<Record<string, string>>({});
   const [altivoxCatSearch, setAltivoxCatSearch] = useState("");
   const [altivoxCatFilter, setAltivoxCatFilter] = useState<"ALL" | "ENABLED" | "DISABLED">("ALL");
+  const [sourceCatProviderFilter, setSourceCatProviderFilter] = useState<"ALL" | "ALTIVOX" | "LEHAI">("ALL");
   const [altivoxCatPage, setAltivoxCatPage] = useState(1);
   const [isAltivoxPanelOpen, setIsAltivoxPanelOpen] = useState(false);
   const [isLoadingAltivoxCats, setIsLoadingAltivoxCats] = useState(false);
   const [togglingAltivoxKey, setTogglingAltivoxKey] = useState<string | null>(null);
   const [sourceLogs, setSourceLogs] = useState<AdminSourceLogRow[]>([]);
-  const [sourceLogFilter, setSourceLogFilter] = useState<"ALTIVOX" | "ALL">("ALTIVOX");
+  const [sourceLogFilter, setSourceLogFilter] = useState<"ALL" | "ALTIVOX" | "LEHAI">("ALL");
   const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
   const [categoryDrafts, setCategoryDrafts] = useState<
     Record<number, { name: string; description: string; imageUrl: string; sortOrder: number }>
@@ -605,7 +618,16 @@ export default function AdminPricingPage() {
       }
       const json = (await res.json().catch(() => null)) as {
         success?: boolean;
+        sources?: Array<{
+          sourceCode: string;
+          label: string;
+          configured: boolean;
+          ok: boolean;
+          totalProducts: number;
+          error?: string;
+        }>;
         categories?: Array<{
+          sourceCode?: string;
           categoryKey: string;
           displayName: string;
           productCount: number;
@@ -613,10 +635,19 @@ export default function AdminPricingPage() {
           enabled: boolean;
           targetGroupName: string;
           isCustomOverride: boolean;
+          sampleProducts?: string[];
         }>;
       } | null;
       if (res.ok && json?.success && Array.isArray(json.categories)) {
-        setAltivoxCats(json.categories);
+        setAltivoxCats(
+          json.categories.map((c) => ({
+            ...c,
+            sourceCode: c.sourceCode || (c.categoryKey.startsWith("lehai:") ? "LEHAI" : "ALTIVOX"),
+          }))
+        );
+        if (Array.isArray(json.sources)) {
+          setSourceScanStatuses(json.sources);
+        }
         const drafts: Record<string, string> = {};
         for (const c of json.categories) {
           drafts[c.categoryKey] = c.targetGroupName || "";
@@ -631,6 +662,7 @@ export default function AdminPricingPage() {
   }, []);
 
   const handleToggleAltivoxCategory = async (item: {
+    sourceCode?: string;
     categoryKey: string;
     displayName: string;
     enabled: boolean;
@@ -645,6 +677,7 @@ export default function AdminPricingPage() {
           ...getAuthHeaders(),
         },
         body: JSON.stringify({
+          sourceCode: item.sourceCode,
           categoryKey: item.categoryKey,
           displayName: item.displayName,
           enabled: nextEnabled,
@@ -679,6 +712,7 @@ export default function AdminPricingPage() {
 
   const handleSaveAltivoxCategoryGroup = async (
     item: {
+      sourceCode?: string;
       categoryKey: string;
       displayName: string;
       enabled: boolean;
@@ -697,6 +731,7 @@ export default function AdminPricingPage() {
           ...getAuthHeaders(),
         },
         body: JSON.stringify({
+          sourceCode: item.sourceCode,
           categoryKey: item.categoryKey,
           displayName: item.displayName,
           enabled: item.enabled,
@@ -705,13 +740,19 @@ export default function AdminPricingPage() {
       });
       const json = (await res.json().catch(() => null)) as {
         success?: boolean;
+        enabled?: boolean;
         message?: string;
       } | null;
       if (res.ok && json?.success) {
         setAltivoxCats((prev) =>
           prev.map((c) =>
             c.categoryKey === item.categoryKey
-              ? { ...c, targetGroupName, isCustomOverride: true }
+              ? {
+                  ...c,
+                  enabled: json.enabled !== undefined ? json.enabled : c.enabled,
+                  targetGroupName,
+                  isCustomOverride: true,
+                }
               : c
           )
         );
@@ -2315,29 +2356,35 @@ export default function AdminPricingPage() {
                                 borderRadius: 999,
                                 letterSpacing: 0.3,
                                 background:
-                                  p.sourceCode === "CAT_AI"
-                                    ? "rgba(245, 158, 11, 0.16)"
-                                    : p.sourceCode === "YUMIKO_SHOP"
-                                      ? "rgba(168, 85, 247, 0.16)"
-                                      : p.sourceCode === "MATRIX_DIGITAL"
-                                        ? "rgba(59, 130, 246, 0.16)"
-                                        : "rgba(34, 197, 94, 0.14)",
+                                  p.sourceCode === "LEHAI"
+                                    ? "rgba(6, 182, 212, 0.16)"
+                                    : p.sourceCode === "CAT_AI"
+                                      ? "rgba(245, 158, 11, 0.16)"
+                                      : p.sourceCode === "YUMIKO_SHOP"
+                                        ? "rgba(168, 85, 247, 0.16)"
+                                        : p.sourceCode === "MATRIX_DIGITAL"
+                                          ? "rgba(59, 130, 246, 0.16)"
+                                          : "rgba(34, 197, 94, 0.14)",
                                 color:
-                                  p.sourceCode === "CAT_AI"
-                                    ? "#fbbf24"
-                                    : p.sourceCode === "YUMIKO_SHOP"
-                                      ? "#c084fc"
-                                      : p.sourceCode === "MATRIX_DIGITAL"
-                                        ? "#60a5fa"
-                                        : "#4ade80",
+                                  p.sourceCode === "LEHAI"
+                                    ? "#22d3ee"
+                                    : p.sourceCode === "CAT_AI"
+                                      ? "#fbbf24"
+                                      : p.sourceCode === "YUMIKO_SHOP"
+                                        ? "#c084fc"
+                                        : p.sourceCode === "MATRIX_DIGITAL"
+                                          ? "#60a5fa"
+                                          : "#4ade80",
                                 border:
-                                  p.sourceCode === "CAT_AI"
-                                    ? "1px solid rgba(245, 158, 11, 0.35)"
-                                    : p.sourceCode === "YUMIKO_SHOP"
-                                      ? "1px solid rgba(168, 85, 247, 0.35)"
-                                      : p.sourceCode === "MATRIX_DIGITAL"
-                                        ? "1px solid rgba(59, 130, 246, 0.35)"
-                                        : "1px solid rgba(34, 197, 94, 0.35)",
+                                  p.sourceCode === "LEHAI"
+                                    ? "1px solid rgba(6, 182, 212, 0.38)"
+                                    : p.sourceCode === "CAT_AI"
+                                      ? "1px solid rgba(245, 158, 11, 0.35)"
+                                      : p.sourceCode === "YUMIKO_SHOP"
+                                        ? "1px solid rgba(168, 85, 247, 0.35)"
+                                        : p.sourceCode === "MATRIX_DIGITAL"
+                                          ? "1px solid rgba(59, 130, 246, 0.35)"
+                                          : "1px solid rgba(34, 197, 94, 0.35)",
                               }}
                             >
                               {p.sourceCode || "ALTIVOX"}
@@ -2611,7 +2658,7 @@ export default function AdminPricingPage() {
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <h2 style={{ fontSize: 16, fontWeight: 800 }}>
-                    Bật / Tắt &amp; Gộp danh mục từ kho Altivox
+                    Bật / Tắt &amp; Gộp danh mục từ các kho nguồn (Altivox &amp; LeHai)
                   </h2>
                   {altivoxCats.length > 0 && (
                     <span className="status-chip" style={{ fontSize: 11.5 }}>
@@ -2650,10 +2697,49 @@ export default function AdminPricingPage() {
               {isAltivoxPanelOpen && (
                 <>
                   <p style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
-                    Gạt bật bất kỳ danh mục nào bên kho Altivox để tự động đồng bộ lên Mini App
-                    &amp; bản Web. Chọn ô <strong>Gộp vào nhóm hiển thị</strong> để gộp nhiều danh
-                    mục thành 1 nhóm (chọn &ldquo;Giữ nguyên&rdquo; để tách lại).
+                    Bật/tắt độc lập từng danh mục theo từng kho nguồn (<strong>Altivox</strong> &amp;{" "}
+                    <strong>LeHai Premium</strong>) để chọn chính xác sản phẩm nào bán từ nguồn nào.
+                    Dùng ô <strong>Gộp vào nhóm hiển thị</strong> để gộp về cùng danh mục trên Shop.
                   </p>
+
+                  {sourceScanStatuses.length > 0 && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      {sourceScanStatuses.map((s) => (
+                        <span
+                          key={s.sourceCode}
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            padding: "4px 10px",
+                            borderRadius: 999,
+                            background: s.ok
+                              ? s.sourceCode === "LEHAI"
+                                ? "rgba(6, 182, 212, 0.14)"
+                                : "rgba(34, 197, 94, 0.14)"
+                              : "rgba(239, 68, 68, 0.12)",
+                            color: s.ok
+                              ? s.sourceCode === "LEHAI"
+                                ? "#22d3ee"
+                                : "#4ade80"
+                              : "#fca5a5",
+                            border: s.ok
+                              ? s.sourceCode === "LEHAI"
+                                ? "1px solid rgba(6, 182, 212, 0.35)"
+                                : "1px solid rgba(34, 197, 94, 0.35)"
+                              : "1px solid rgba(239, 68, 68, 0.32)",
+                          }}
+                          title={s.error || ""}
+                        >
+                          {s.label}:{" "}
+                          {s.ok
+                            ? `${s.totalProducts} SP`
+                            : !s.configured
+                              ? "Chưa cấu hình API Key"
+                              : `Lỗi (${s.error || "offline"})`}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
               <div
                 style={{
@@ -2664,26 +2750,42 @@ export default function AdminPricingPage() {
                   flexWrap: "wrap",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
-                    Lọc trạng thái:
-                  </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <CustomSelect
+                    value={sourceCatProviderFilter}
+                    onChange={(val) => {
+                      setSourceCatProviderFilter(val as "ALL" | "ALTIVOX" | "LEHAI");
+                      setAltivoxCatPage(1);
+                    }}
+                    style={{ width: 175, height: 36, fontSize: 12.5 }}
+                    options={[
+                      { value: "ALL", label: `Tất cả nguồn (${altivoxCats.length})` },
+                      {
+                        value: "ALTIVOX",
+                        label: `Altivox (${altivoxCats.filter((c) => c.sourceCode === "ALTIVOX").length})`,
+                      },
+                      {
+                        value: "LEHAI",
+                        label: `LeHai (${altivoxCats.filter((c) => c.sourceCode === "LEHAI").length})`,
+                      },
+                    ]}
+                  />
                   <CustomSelect
                     value={altivoxCatFilter}
                     onChange={(val) => {
                       setAltivoxCatFilter(val as "ALL" | "ENABLED" | "DISABLED");
                       setAltivoxCatPage(1);
                     }}
-                    style={{ width: 195, height: 36, fontSize: 12.5 }}
+                    style={{ width: 180, height: 36, fontSize: 12.5 }}
                     options={[
-                      { value: "ALL", label: `Tất cả (${altivoxCats.length})` },
+                      { value: "ALL", label: `Mọi trạng thái` },
                       {
                         value: "ENABLED",
-                        label: `Đang bật (${altivoxCats.filter((c) => c.enabled).length})`,
+                        label: `Đang bật (${altivoxCats.filter((c) => c.enabled && (sourceCatProviderFilter === "ALL" || c.sourceCode === sourceCatProviderFilter)).length})`,
                       },
                       {
                         value: "DISABLED",
-                        label: `Đang tắt (${altivoxCats.filter((c) => !c.enabled).length})`,
+                        label: `Đang tắt (${altivoxCats.filter((c) => !c.enabled && (sourceCatProviderFilter === "ALL" || c.sourceCode === sourceCatProviderFilter)).length})`,
                       },
                     ]}
                   />
@@ -2693,7 +2795,7 @@ export default function AdminPricingPage() {
                   type="text"
                   className="search-input"
                   style={{ maxWidth: 260, height: 36, fontSize: 12.5 }}
-                  placeholder="Tìm danh mục (Cursor, Netflix, Adobe...)"
+                  placeholder="Tìm danh mục (Claude, CapCut, Netflix...)"
                   value={altivoxCatSearch}
                   onChange={(e) => {
                     setAltivoxCatSearch(e.target.value);
@@ -2705,14 +2807,22 @@ export default function AdminPricingPage() {
               {(() => {
                 const q = altivoxCatSearch.trim().toLowerCase();
                 const filteredAltivox = altivoxCats.filter((c) => {
+                  if (sourceCatProviderFilter !== "ALL" && c.sourceCode !== sourceCatProviderFilter) {
+                    return false;
+                  }
                   if (altivoxCatFilter === "ENABLED" && !c.enabled) return false;
                   if (altivoxCatFilter === "DISABLED" && c.enabled) return false;
-                  if (q && !c.displayName.toLowerCase().includes(q) && !c.categoryKey.includes(q)) {
+                  if (
+                    q &&
+                    !c.displayName.toLowerCase().includes(q) &&
+                    !c.categoryKey.toLowerCase().includes(q) &&
+                    !(c.sampleProducts || []).some((sp) => sp.toLowerCase().includes(q))
+                  ) {
                     return false;
                   }
                   return true;
                 });
-                const PAGE_SIZE = 6;
+                const PAGE_SIZE = 8;
                 const totalPages = Math.max(1, Math.ceil(filteredAltivox.length / PAGE_SIZE));
                 const safePage = Math.min(altivoxCatPage, totalPages);
                 const paged = filteredAltivox.slice(
@@ -2723,7 +2833,7 @@ export default function AdminPricingPage() {
                 if (isLoadingAltivoxCats && altivoxCats.length === 0) {
                   return (
                     <p style={{ fontSize: 13, color: "var(--text-secondary)", padding: "8px 0" }}>
-                      Đang quét danh mục từ kho Altivox...
+                      Đang quét danh mục từ các kho nguồn...
                     </p>
                   );
                 }
@@ -2748,7 +2858,7 @@ export default function AdminPricingPage() {
                   <>
                     <div className="admin-cat-list">
                       <div className="admin-cat-head">
-                        <span>Danh mục kho Altivox</span>
+                        <span>Danh mục &amp; Nguồn hàng</span>
                         <span>Gộp vào nhóm hiển thị</span>
                         <span style={{ textAlign: "right" }}>Trạng thái</span>
                       </div>
@@ -2760,33 +2870,69 @@ export default function AdminPricingPage() {
                           currentGroup && !groupOptions.includes(currentGroup)
                             ? [currentGroup, ...groupOptions]
                             : groupOptions;
+                        const isLehai = item.sourceCode === "LEHAI";
 
                         return (
                           <div
                             key={item.categoryKey}
                             className="admin-cat-row"
-                            style={{ opacity: item.enabled ? 1 : 0.72 }}
+                            style={{ opacity: item.enabled ? 1 : 0.74 }}
                           >
-                            {/* Col 1: Name + stock */}
+                            {/* Col 1: Source badge + Name + stock */}
                             <div style={{ minWidth: 0 }}>
                               <div
                                 style={{
-                                  fontSize: 13.5,
-                                  fontWeight: 700,
-                                  whiteSpace: "nowrap",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  minWidth: 0,
                                 }}
-                                title={item.displayName}
                               >
-                                {item.displayName}
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    fontWeight: 800,
+                                    padding: "2px 6px",
+                                    borderRadius: 999,
+                                    flexShrink: 0,
+                                    background: isLehai
+                                      ? "rgba(6, 182, 212, 0.16)"
+                                      : "rgba(34, 197, 94, 0.14)",
+                                    color: isLehai ? "#22d3ee" : "#4ade80",
+                                    border: isLehai
+                                      ? "1px solid rgba(6, 182, 212, 0.38)"
+                                      : "1px solid rgba(34, 197, 94, 0.35)",
+                                  }}
+                                >
+                                  {item.sourceCode}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: 13.5,
+                                    fontWeight: 700,
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                  }}
+                                  title={
+                                    item.sampleProducts?.length
+                                      ? `${item.displayName} — VD: ${item.sampleProducts.join(", ")}`
+                                      : item.displayName
+                                  }
+                                >
+                                  {item.displayName}
+                                </span>
                               </div>
                               <div
                                 style={{
                                   fontSize: 11.5,
                                   color: "var(--text-secondary)",
                                   marginTop: 2,
+                                  whiteSpace: "nowrap",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
                                 }}
+                                title={item.sampleProducts?.join(", ")}
                               >
                                 {item.productCount} SP •{" "}
                                 <span
@@ -2797,6 +2943,12 @@ export default function AdminPricingPage() {
                                 >
                                   {item.inStockCount} còn hàng
                                 </span>
+                                {item.sampleProducts && item.sampleProducts.length > 0 && (
+                                  <span style={{ color: "var(--text-muted)" }}>
+                                    {" "}
+                                    • {item.sampleProducts[0]}
+                                  </span>
+                                )}
                               </div>
                             </div>
 
@@ -3981,21 +4133,22 @@ export default function AdminPricingPage() {
                 <div>
                   <h2 style={{ fontSize: 16, fontWeight: 800 }}>Lịch sử gọi API Nguồn hàng</h2>
                   <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                    Toàn bộ request/response nguồn ALTIVOX — dùng để tự chẩn đoán lỗi (số dư, hết
-                    kho, HTTP...) mà không cần hỏi phía nguồn.
+                    Toàn bộ request/response các nguồn hàng (ALTIVOX, LEHAI...) — dùng để tự chẩn
+                    đoán lỗi (số dư, hết kho, HTTP...) mà không cần hỏi phía nguồn.
                   </p>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <CustomSelect
                     value={sourceLogFilter}
                     onChange={(val) => {
-                      setSourceLogFilter(val as "ALL" | "ALTIVOX");
+                      setSourceLogFilter(val as "ALL" | "ALTIVOX" | "LEHAI");
                       setSourceLogPage(1);
                     }}
-                    style={{ width: 165, height: 34, fontSize: 12.5 }}
+                    style={{ width: 175, height: 34, fontSize: 12.5 }}
                     options={[
-                      { value: "ALTIVOX", label: "Nguồn: ALTIVOX" },
                       { value: "ALL", label: "Tất cả nguồn" },
+                      { value: "ALTIVOX", label: "Nguồn: ALTIVOX" },
+                      { value: "LEHAI", label: "Nguồn: LEHAI" },
                     ]}
                   />
                   <button

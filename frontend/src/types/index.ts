@@ -19,14 +19,16 @@ export interface SourceCategory {
   productCount: number;
 }
 
-export type SourceCode = "ALTIVOX" | "CAT_AI" | "YUMIKO_SHOP" | "MATRIX_DIGITAL";
+export type SourceCode = "ALTIVOX" | "LEHAI" | "CAT_AI" | "YUMIKO_SHOP" | "MATRIX_DIGITAL";
 
 export interface SourceProduct {
   id: string;
   sourceCode?: SourceCode;
   rawProductId?: string;
   productType?: "account" | "slot" | "upgrade_account" | string | null;
+  purchaseType?: "instant" | "chatgpt_business" | string | null;
   quantityFixed?: number | null;
+  maxQuantityPerOrder?: number | null;
   name: string;
   nameRaw?: string | null;
   description?: string | null;

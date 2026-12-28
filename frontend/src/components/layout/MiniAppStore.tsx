@@ -3048,9 +3048,10 @@ export function MiniAppStore({
                         onClick={() =>
                           setOrderQty((q) => {
                             if (selectedProduct.quantityFixed === 1) return 1;
-                            return selectedProduct.available
-                              ? Math.min(selectedProduct.available, q + 1)
-                              : q + 1;
+                            const maxByStock = selectedProduct.available ?? Infinity;
+                            const maxByOrder = selectedProduct.maxQuantityPerOrder ?? Infinity;
+                            const cap = Math.min(maxByStock, maxByOrder);
+                            return Number.isFinite(cap) ? Math.min(cap, q + 1) : q + 1;
                           })
                         }
                       >

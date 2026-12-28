@@ -16,7 +16,7 @@ const INLINE_WARNING_PATTERNS = [
 // Các dòng thừa/rác của shop nguồn (branding, lời chào, mã đơn nguồn, liên hệ nguồn...)
 const NOISE_LINE_PATTERNS = [
   /^[-=_━─•*#]{3,}$/,
-  /altivox/i,
+  /altivox|lehaipremium|lehaipreshopnoti|@arjso1612sp/i,
   /https?:\/\/t\.me\//i,
   /(?:li[eê]n\s*h[ệe]|h[ỗo]\s*tr[ợơ]|cskh|support|channel|nh[oó]m|group)\s*[:：]?\s*[@h]/i,
   /^(?:🎉|✅|✨|🔥|📌|🛒|📦)?\s*(?:đ[ặa]t\s*h[àa]ng\s*th[àa]nh\s*c[oô]ng|thanh\s*to[aá]n\s*th[àa]nh\s*c[oô]ng|giao\s*h[àa]ng\s*th[àa]nh\s*c[oô]ng|c[aả]m\s*[ơo]n|ch[uú]c\s*b[ạa]n)/i,

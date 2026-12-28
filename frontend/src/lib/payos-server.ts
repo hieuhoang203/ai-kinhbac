@@ -3,11 +3,13 @@ import { EventEmitter } from "events";
 import { ensureCouponsSchema, incrementCouponUsage } from "@/lib/coupons";
 import { dbQuery } from "@/lib/db";
 import { appendOrderToGoogleSheet } from "@/lib/google-sheets-sync";
+import { fetchLehaiBalanceRaw, isLehaiConfigured } from "@/lib/lehai-server";
 import { isRedisConfigured, redisGetJson, redisSetJson, redisSetNx } from "@/lib/redis";
-import { placeOrderAtExactSource } from "@/lib/sources";
+import { parseSourceFromProductId, placeOrderAtExactSource } from "@/lib/sources";
 import { escapeTelegramHtml, notifyAdmins, sendTelegramText } from "@/lib/telegram-notify";
 import { getSheetMonthLabel, parseWarrantySpec } from "@/lib/warranty";
 import { ensureWebUserSchema } from "@/lib/web-auth";
+import type { SourceCode } from "@/types";
 
 const SEPAY_BANK_CODE = (process.env.SEPAY_BANK_CODE || "MB").trim();
 const SEPAY_ACCOUNT_NUMBER = (process.env.SEPAY_ACCOUNT_NUMBER || "").trim();
@@ -104,6 +106,49 @@ async function fetchYumikoBalance(): Promise<SourceBalanceInfo> {
   }
 }
 
+async function fetchLehaiBalance(): Promise<SourceBalanceInfo> {
+  if (!isLehaiConfigured()) {
+    return { sourceCode: "LEHAI", label: "LeHai Premium", balance: null, currency: "VND", status: "no_key" };
+  }
+  const res = await fetchLehaiBalanceRaw(BALANCE_FETCH_TIMEOUT_MS);
+  if (res.ok && res.data) {
+    const usdtSuffix =
+      typeof res.data.usdtBalance === "number" && res.data.usdtBalance > 0
+        ? ` (+ ${res.data.usdtBalance} USDT)`
+        : "";
+    return {
+      sourceCode: "LEHAI",
+      label: `LeHai Premium${usdtSuffix}`,
+      balance: Number(res.data.balance),
+      currency: res.data.walletCurrency || "VND",
+      status: "ok",
+    };
+  }
+  return {
+    sourceCode: "LEHAI",
+    label: "LeHai Premium",
+    balance: null,
+    currency: "VND",
+    status: "error",
+    errorMessage: res.error || "unknown",
+  };
+}
+
+export function getSourceDisplayLabel(sourceCode: SourceCode | string): string {
+  switch (String(sourceCode).toUpperCase()) {
+    case "LEHAI":
+      return "LeHai Premium";
+    case "CAT_AI":
+      return "CatAI";
+    case "YUMIKO_SHOP":
+      return "Yumiko Shop";
+    case "MATRIX_DIGITAL":
+      return "Matrix Digital";
+    default:
+      return "Altivox";
+  }
+}
+
 const LOW_BALANCE_ALERT_VND = Math.max(
   50_000,
   Number(process.env.ALTIVOX_LOW_BALANCE_THRESHOLD || 200_000) || 200_000
@@ -111,38 +156,66 @@ const LOW_BALANCE_ALERT_VND = Math.max(
 
 declare global {
   // eslint-disable-next-line no-var
-  var __aishopAltivoxBalanceCache: { info: SourceBalanceInfo; fetchedAt: number } | undefined;
+  var __aishopSourceBalanceCache:
+    | Partial<Record<SourceCode, { info: SourceBalanceInfo; fetchedAt: number }>>
+    | undefined;
   // eslint-disable-next-line no-var
   var __aishopLowBalanceAlertAt: Map<string, number> | undefined;
   // eslint-disable-next-line no-var
   var __aishopAutoRetryLastRunAt: number | undefined;
 }
 
-export async function getAltivoxBalanceCached(maxAgeSec = 25): Promise<SourceBalanceInfo> {
+export async function getSourceBalanceCached(
+  sourceCode: SourceCode = "ALTIVOX",
+  maxAgeSec = 25
+): Promise<SourceBalanceInfo> {
   const now = Date.now();
+  const redisKey = `aishop:source:balance:v1:${sourceCode}`;
   if (maxAgeSec > 0) {
-    const cached = globalThis.__aishopAltivoxBalanceCache;
+    const cached = globalThis.__aishopSourceBalanceCache?.[sourceCode];
     if (cached && now - cached.fetchedAt < maxAgeSec * 1000) {
       return cached.info;
     }
-    const redisCached = await redisGetJson<SourceBalanceInfo>("aishop:altivox:balance:v1");
+    const redisCached = await redisGetJson<SourceBalanceInfo>(redisKey);
     if (redisCached && redisCached.status === "ok") {
-      globalThis.__aishopAltivoxBalanceCache = { info: redisCached, fetchedAt: now };
+      if (!globalThis.__aishopSourceBalanceCache) globalThis.__aishopSourceBalanceCache = {};
+      globalThis.__aishopSourceBalanceCache[sourceCode] = { info: redisCached, fetchedAt: now };
       return redisCached;
     }
   }
 
-  const fresh = await fetchAltivoxBalance();
+  let fresh: SourceBalanceInfo;
+  switch (sourceCode) {
+    case "LEHAI":
+      fresh = await fetchLehaiBalance();
+      break;
+    case "CAT_AI":
+      fresh = await fetchCatAiBalance();
+      break;
+    case "YUMIKO_SHOP":
+      fresh = await fetchYumikoBalance();
+      break;
+    default:
+      fresh = await fetchAltivoxBalance();
+      break;
+  }
+
   if (fresh.status === "ok") {
-    globalThis.__aishopAltivoxBalanceCache = { info: fresh, fetchedAt: now };
+    if (!globalThis.__aishopSourceBalanceCache) globalThis.__aishopSourceBalanceCache = {};
+    globalThis.__aishopSourceBalanceCache[sourceCode] = { info: fresh, fetchedAt: now };
     if (maxAgeSec > 0) {
-      void redisSetJson("aishop:altivox:balance:v1", fresh, Math.max(10, maxAgeSec));
+      void redisSetJson(redisKey, fresh, Math.max(10, maxAgeSec));
     }
   }
   return fresh;
 }
 
+export async function getAltivoxBalanceCached(maxAgeSec = 25): Promise<SourceBalanceInfo> {
+  return getSourceBalanceCached("ALTIVOX", maxAgeSec);
+}
+
 export async function notifyAdminInsufficientBalancePreOrder(params: {
+  sourceCode?: SourceCode;
   productId: string;
   productName: string;
   quantity: number;
@@ -155,7 +228,9 @@ export async function notifyAdminInsufficientBalancePreOrder(params: {
   if (!globalThis.__aishopLowBalanceAlertAt) {
     globalThis.__aishopLowBalanceAlertAt = new Map();
   }
-  const key = `pre:${params.productId}`;
+  const sourceCode = params.sourceCode || "ALTIVOX";
+  const sourceLabel = getSourceDisplayLabel(sourceCode);
+  const key = `pre:${sourceCode}:${params.productId}`;
   const lastAt = globalThis.__aishopLowBalanceAlertAt.get(key) || 0;
   if (Date.now() - lastAt < 120_000) return; // 2 min cooldown per product
   globalThis.__aishopLowBalanceAlertAt.set(key, Date.now());
@@ -168,23 +243,30 @@ export async function notifyAdminInsufficientBalancePreOrder(params: {
       : "Khách vãng lai";
 
   await notifyAdmins(
-    `🚨 <b>CHẶN TẠO QR — VÍ ALTIVOX KHÔNG ĐỦ TIỀN!</b>\n\n` +
+    `🚨 <b>CHẶN TẠO QR — VÍ ${escapeTelegramHtml(sourceLabel.toUpperCase())} KHÔNG ĐỦ TIỀN!</b>\n\n` +
       `📦 <b>Sản phẩm:</b> ${params.quantity}x ${escapeTelegramHtml(params.productName)}\n` +
       `👤 <b>Khách đang mua:</b> ${escapeTelegramHtml(params.customerName || "—")} (${escapeTelegramHtml(customerTag)})\n` +
       `💵 <b>Giá vốn cần có:</b> <b>${params.totalCost.toLocaleString("vi-VN")}đ</b>\n` +
-      `💳 <b>Số dư Altivox:</b> <b>${params.currentBalance.toLocaleString("vi-VN")}đ</b>\n` +
+      `💳 <b>Số dư ${escapeTelegramHtml(sourceLabel)}:</b> <b>${params.currentBalance.toLocaleString("vi-VN")}đ</b>\n` +
       `⚡ <b>Cần nạp tối thiểu:</b> <code>${shortfall.toLocaleString("vi-VN")}đ</code>`,
     { parseMode: "HTML", disableWebPagePreview: true }
   );
 }
 
 export async function fetchAllSourceBalances(): Promise<SourceBalanceInfo[]> {
-  // Single unified supplier: ALTIVOX
-  const altivox = await fetchAltivoxBalance();
-  if (altivox.status === "ok") {
-    globalThis.__aishopAltivoxBalanceCache = { info: altivox, fetchedAt: Date.now() };
+  const tasks: Array<Promise<SourceBalanceInfo>> = [fetchAltivoxBalance()];
+  if (isLehaiConfigured()) {
+    tasks.push(fetchLehaiBalance());
   }
-  return [altivox];
+  const results = await Promise.all(tasks);
+  if (!globalThis.__aishopSourceBalanceCache) globalThis.__aishopSourceBalanceCache = {};
+  const now = Date.now();
+  for (const info of results) {
+    if (info.status === "ok") {
+      globalThis.__aishopSourceBalanceCache[info.sourceCode as SourceCode] = { info, fetchedAt: now };
+    }
+  }
+  return results;
 }
 
 /**
@@ -1017,14 +1099,17 @@ export async function fulfillAltivoxOrderOnce(
               );
             } else {
               const totalCostVnd = Number(row.cost_unit_price || 0) * Number(row.quantity || 1);
-              const altBal = balances[0]?.status === "ok" ? balances[0].balance : null;
+              const failedSourceCode = sourceResult.sourceCode || "ALTIVOX";
+              const failedSourceLabel = getSourceDisplayLabel(failedSourceCode);
+              const matchedBal = balances.find((b) => b.sourceCode === failedSourceCode);
+              const srcBal = matchedBal?.status === "ok" ? matchedBal.balance : null;
               const shortfall =
-                altBal !== null && totalCostVnd > altBal
-                  ? Math.ceil(totalCostVnd - altBal)
+                srcBal !== null && totalCostVnd > srcBal
+                  ? Math.ceil(totalCostVnd - srcBal)
                   : 0;
 
               await notifyAdmins(
-                `🚨 <b>CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${escapeTelegramHtml(sourceResult.sourceCode)}!</b>\n\n` +
+                `🚨 <b>CẢNH BÁO ĐƠN ĐÃ THANH TOÁN NHƯNG LỖI NGUỒN ${escapeTelegramHtml(failedSourceCode)}!</b>\n\n` +
                   `🧾 <b>Mã đơn:</b> <code>${escapeTelegramHtml(row.order_code)}</code> (#${orderCode})\n` +
                   `📦 <b>Sản phẩm:</b> ${row.quantity}x ${escapeTelegramHtml(row.product_name)}\n` +
                   `👤 ${escapeTelegramHtml(customerLine)}\n` +
@@ -1034,7 +1119,9 @@ export async function fulfillAltivoxOrderOnce(
                     : "") +
                   `❌ <b>Lỗi từ nguồn:</b> <i>${escapeTelegramHtml(errMsg || "Không rõ")}</i>` +
                   escapeTelegramHtml(balanceSummary) +
-                  `\n💡 <i>Nạp tiền vào Altivox rồi bấm "Mua lại & Giao cho khách" trên Admin (hoặc chờ Auto-Retry).</i>`,
+                  (sourceResult.requiresManualReview
+                    ? `\n⛔ <i>Đơn ở trạng thái cần kiểm tra thủ công phía ${escapeTelegramHtml(failedSourceLabel)} — KHÔNG đặt đơn mới, hãy liên hệ hỗ trợ nguồn với mã đơn!</i>`
+                    : `\n💡 <i>Nạp tiền vào ${escapeTelegramHtml(failedSourceLabel)} rồi bấm "Mua lại & Giao cho khách" trên Admin (hoặc chờ Auto-Retry).</i>`),
                 { parseMode: "HTML", disableWebPagePreview: true }
               );
             }
@@ -1594,9 +1681,11 @@ export async function retryFailedOrderFulfillment(
 
   const totalCost =
     Number(row.total_cost || 0) || Number(row.cost_unit_price || 0) * Number(row.quantity || 1);
+  const { sourceCode: orderSourceCode } = parseSourceFromProductId(row.product_id);
+  const orderSourceLabel = getSourceDisplayLabel(orderSourceCode);
 
-  // 2. Fresh Altivox balance pre-check BEFORE placing the order
-  const freshBal = await getAltivoxBalanceCached(0);
+  // 2. Fresh balance pre-check for the EXACT supplier BEFORE placing the order
+  const freshBal = await getSourceBalanceCached(orderSourceCode, 0);
   if (freshBal.status === "ok" && freshBal.balance !== null && freshBal.balance < totalCost) {
     const shortfall = Math.ceil(totalCost - freshBal.balance);
     await dbQuery(
@@ -1610,11 +1699,11 @@ export async function retryFailedOrderFulfillment(
       success: false,
       orderId: row.id,
       orderCode: row.order_code,
-      message: `Số dư ví Altivox hiện tại (${freshBal.balance.toLocaleString("vi-VN")}đ) chưa đủ giá vốn đơn (${totalCost.toLocaleString("vi-VN")}đ). Cần nạp thêm tối thiểu ${shortfall.toLocaleString("vi-VN")}đ.`,
+      message: `Số dư ví ${orderSourceLabel} hiện tại (${freshBal.balance.toLocaleString("vi-VN")}đ) chưa đủ giá vốn đơn (${totalCost.toLocaleString("vi-VN")}đ). Cần nạp thêm tối thiểu ${shortfall.toLocaleString("vi-VN")}đ.`,
     };
   }
 
-  // 3. Call Altivox ONCE for this exact claimed row
+  // 3. Call the EXACT supplier ONCE for this claimed row
   const retryTag = String(Date.now()).slice(-4);
   const sourceResult = await placeOrderAtExactSource({
     productId: row.product_id,
@@ -1789,6 +1878,8 @@ export async function retryFailedOrderFulfillment(
 const RETRYABLE_ERROR_REGEX =
   /balance|s[ốo]\s*d[ưu]|kh[ôo]ng\s*[đd][ủu]|insufficient|timeout|timed\s*out|502|503|504|k[ếe]t\s*n[ốo]i|t[ạa]m\s*th[ờo]i|network|fetch\s*failed|http\s*5\d\d/i;
 
+const NEVER_AUTO_RETRY_REGEX = /DELIVERY_REQUIRES_REVIEW|manual_review|IDEMPOTENCY_CONFLICT/i;
+
 export async function runAutoRetryFailedOrders(options?: {
   maxOrders?: number;
   minIntervalSec?: number;
@@ -1808,9 +1899,15 @@ export async function runAutoRetryFailedOrders(options?: {
     globalThis.__aishopAutoRetryLastRunAt = Date.now();
   }
 
-  // Check fresh Altivox balance first — skip DB loop completely if balance is 0
-  const freshBal = await getAltivoxBalanceCached(0);
-  if (freshBal.status !== "ok" || freshBal.balance === null || freshBal.balance <= 0) {
+  // Check fresh balances across all active suppliers first
+  const balances = await fetchAllSourceBalances();
+  const balanceBySource = new Map<string, number>();
+  for (const b of balances) {
+    if (b.status === "ok" && b.balance !== null && b.balance > 0) {
+      balanceBySource.set(b.sourceCode, b.balance);
+    }
+  }
+  if (balanceBySource.size === 0) {
     return {
       checked: 0,
       succeeded: 0,
@@ -1824,12 +1921,13 @@ export async function runAutoRetryFailedOrders(options?: {
   // Strictly select ONLY recent PAID + FAILED + undelivered orders (FIFO by paid_at)
   const candidatesRes = await dbQuery<{
     id: number;
+    product_id: string;
     total_cost: string;
     cost_unit_price: string;
     quantity: number;
     error_message: string | null;
   }>(
-    `SELECT id, total_cost, cost_unit_price, quantity, error_message
+    `SELECT id, product_id, total_cost, cost_unit_price, quantity, error_message
      FROM orders
      WHERE payment_status = 'PAID'
        AND fulfillment_status = 'FAILED'
@@ -1842,10 +1940,14 @@ export async function runAutoRetryFailedOrders(options?: {
 
   const candidates = (candidatesRes?.rows ?? []).filter((r) => {
     const errText = r.error_message || "";
+    // NEVER auto-retry manual_review / DELIVERY_REQUIRES_REVIEW orders (anti-double-buy)
+    if (errText && NEVER_AUTO_RETRY_REGEX.test(errText)) return false;
     // Only auto-retry balance/transient errors (never auto-retry invalid customer email, etc.)
     if (errText && !RETRYABLE_ERROR_REGEX.test(errText)) return false;
+    const { sourceCode } = parseSourceFromProductId(r.product_id);
+    const availableBal = balanceBySource.get(sourceCode) ?? 0;
     const cost = Number(r.total_cost || 0) || Number(r.cost_unit_price || 0) * Number(r.quantity || 1);
-    return cost <= (freshBal.balance ?? 0);
+    return availableBal > 0 && cost <= availableBal;
   });
 
   const results: RetryOrderResult[] = [];

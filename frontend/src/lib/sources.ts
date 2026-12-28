@@ -1,8 +1,16 @@
 import { callAltivox } from "@/lib/altivox-server";
 import { normalizeSupplierDelivery } from "@/lib/delivery-normalizer";
+import {
+  classifyLehaiProductCategory,
+  fetchLehaiRawProducts,
+  isLehaiConfigured,
+  placeLehaiOrder,
+  sanitizeLehaiDescription,
+} from "@/lib/lehai-server";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
 import { logSourceApiCall, safeHeaders } from "@/lib/source-api-log";
 import {
+  buildScopedCategoryKey,
   buildTargetGroupOverride,
   getSourceCategoryFilterMap,
   isDefaultAltivoxProductAllowed,
@@ -129,6 +137,9 @@ export function parseSourceFromProductId(productId: string): {
   sourceCode: SourceCode;
   rawProductId: string;
 } {
+  if (productId.startsWith("lehai:")) {
+    return { sourceCode: "LEHAI", rawProductId: productId.slice("lehai:".length) };
+  }
   if (productId.startsWith("catai:")) {
     return { sourceCode: "CAT_AI", rawProductId: productId.slice("catai:".length) };
   }
@@ -398,17 +409,105 @@ function formatYumikoDelivery(
 }
 
 /**
- * Fetches live products exclusively from ALTIVOX (single unified supplier).
- * All categories (ChatGPT, Claude, Gemini, Grok, Muse AI, Figma, Notion, Spotify,
- * ElevenLabs, CapCut, YouTube, Canva) are served from ALTIVOX.
+ * 1b. LEHAI PREMIUM (https://api.lehaipremium.me) — Parallel multi-source supplier
+ * Flat products from LeHai are auto-classified into clean categories and controlled
+ * via `source_category_filters` (scoped key `lehai:<slug>`, default OFF until Admin enables).
+ */
+async function fetchLehaiProducts(): Promise<SourceProduct[]> {
+  if (!isLehaiConfigured()) return [];
+  try {
+    const [rawRes, filterOverrides] = await Promise.all([
+      fetchLehaiRawProducts(),
+      getSourceCategoryFilterMap(true),
+    ]);
+
+    if (!rawRes.ok) {
+      return loadSourceLastGood("LEHAI");
+    }
+
+    const list: SourceProduct[] = rawRes.products
+      .filter((raw) => {
+        const cat = classifyLehaiProductCategory(raw);
+        const scopedKey = buildScopedCategoryKey("LEHAI", cat.slug);
+        const rule = filterOverrides.get(scopedKey);
+        return rule !== undefined ? rule.enabled === true : false;
+      })
+      .map((raw, idx) => {
+        const cat = classifyLehaiProductCategory(raw);
+        const scopedKey = buildScopedCategoryKey("LEHAI", cat.slug);
+        const rule = filterOverrides.get(scopedKey);
+        const categoryFields = buildTargetGroupOverride(
+          rule?.targetGroupName || cat.displayName
+        );
+        const isBusiness = raw.purchaseType === "chatgpt_business";
+        const requiresEmail = Boolean(
+          raw.requiresCustomerEmail || raw.requiresCustomerEmails || isBusiness
+        );
+        const warrantySpec = parseWarrantySpec({
+          productName: raw.product_name || raw.product_name_raw,
+        });
+        const cleanDesc = sanitizeLehaiDescription(raw.description || raw.description_raw);
+
+        return {
+          id: `lehai:${raw._id}`,
+          sourceCode: "LEHAI" as const,
+          rawProductId: raw._id,
+          productType: isBusiness ? "slot" : raw.isSlotProduct ? "slot" : "account",
+          purchaseType: raw.purchaseType || "instant",
+          quantityFixed:
+            typeof raw.quantityFixed === "number" && raw.quantityFixed > 0
+              ? raw.quantityFixed
+              : null,
+          maxQuantityPerOrder:
+            typeof raw.maxQuantityPerOrder === "number" && raw.maxQuantityPerOrder > 0
+              ? raw.maxQuantityPerOrder
+              : null,
+          name: raw.product_name,
+          nameRaw: raw.product_name_raw || raw.product_name,
+          description:
+            cleanDesc ||
+            `${raw.product_name} — Giao tự động ngay sau khi thanh toán thành công.`,
+          price: Math.round(Number(raw.walletPricing ?? raw.pricing ?? 0)),
+          available: raw.stats?.available != null ? Number(raw.stats.available) : 0,
+          categoryId: categoryFields.categoryId ?? `cat_${cat.slug}`,
+          category: categoryFields.category ?? cat.displayName,
+          categoryName: categoryFields.categoryName ?? cat.displayName,
+          parentCategoryId: null,
+          parentCategoryName: null,
+          categoryPath: categoryFields.categoryPath ?? [cat.displayName],
+          position: 500 + idx,
+          deliveryMode: requiresEmail ? "add_mail" : "auto_stock",
+          warrantyPolicy: warrantySpec.code,
+          warrantyDays: warrantySpec.warrantyDays,
+          isUpgradeAccount: false,
+          requiresCustomerEmail: requiresEmail,
+        } satisfies SourceProduct;
+      });
+
+    if (list.length > 0) {
+      await saveSourceLastGood("LEHAI", list);
+    }
+    return list;
+  } catch (err) {
+    console.warn("fetchLehaiProducts error:", err instanceof Error ? err.message : err);
+    return loadSourceLastGood("LEHAI");
+  }
+}
+
+/**
+ * Fetches live products in parallel from active suppliers: ALTIVOX + LEHAI.
+ * Each supplier's categories are toggled & optionally merged via `source_category_filters`.
  */
 export async function fetchAllSourcesCatalog(): Promise<{
   success: boolean;
   categories: SourceCategory[];
   products: SourceProduct[];
 }> {
-  const altivoxList = await fetchAltivoxProducts();
-  const products: SourceProduct[] = altivoxList.filter(
+  const [altivoxList, lehaiList] = await Promise.all([
+    fetchAltivoxProducts(),
+    fetchLehaiProducts(),
+  ]);
+  const products: SourceProduct[] = [...altivoxList, ...lehaiList].filter(
     (p) => p.available == null || Number(p.available) > 0
   );
 
@@ -448,6 +547,7 @@ export interface UnifiedOrderResult {
   orderCode?: string;
   deliveredText?: string;
   refunded?: boolean;
+  requiresManualReview?: boolean;
   message?: string;
 }
 
@@ -673,6 +773,19 @@ export async function placeOrderAtExactSource(input: {
   expectedCostUnitPrice?: number;
 }): Promise<UnifiedOrderResult> {
   const { sourceCode, rawProductId } = parseSourceFromProductId(input.productId);
+
+  // === ROUTE 0: LEHAI PREMIUM (https://api.lehaipremium.me) ===
+  if (sourceCode === "LEHAI") {
+    const cachedLehai = await loadSourceLastGood("LEHAI");
+    const matched = cachedLehai.find((p) => p.rawProductId === rawProductId);
+    return placeLehaiOrder({
+      rawProductId,
+      quantity: input.quantity,
+      clientOrderCode: input.clientOrderCode,
+      customerEmail: input.customerEmail,
+      purchaseType: matched?.purchaseType ?? null,
+    });
+  }
 
   // === ROUTE 1: CAT_AI ===
   if (sourceCode === "CAT_AI") {

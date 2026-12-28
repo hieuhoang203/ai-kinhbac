@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
         message:
           summary.checked === 0
             ? summary.skippedReason === "insufficient_or_unavailable_balance"
-              ? "Ví Altivox hiện tại không đủ số dư hoặc không kiểm tra được số dư."
+              ? "Ví nguồn hiện tại không đủ số dư hoặc không kiểm tra được số dư."
               : "Không có đơn lỗi nguồn nào gần đây đủ điều kiện để tự động giao lại."
             : `Auto-Retry hoàn tất: thành công ${summary.succeeded}/${summary.checked} đơn.`,
       });

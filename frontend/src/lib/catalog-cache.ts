@@ -14,7 +14,7 @@ import { clearSourceLastGoodCache, fetchAllSourcesCatalog } from "@/lib/sources"
 import { clearSourceCategoryFilterCache } from "@/lib/source-category-filters";
 import type { SourceCategory, SourceProduct } from "@/types";
 
-const REDIS_CATALOG_KEY = "aishop:catalog:altivox:v9";
+const REDIS_CATALOG_KEY = "aishop:catalog:multi:v10";
 const REDIS_CATALOG_VERSION_KEY = "aishop:catalog:version:v1";
 const REDIS_CATALOG_TTL_SEC = 120;
 
@@ -258,5 +258,6 @@ export async function invalidateCatalogCache(): Promise<void> {
     redisSetJson(REDIS_CATALOG_VERSION_KEY, nextVersion, 86_400),
     redisDel(REDIS_CATALOG_KEY),
     redisDel("aishop:source:lastgood:v1:ALTIVOX"),
+    redisDel("aishop:source:lastgood:v1:LEHAI"),
   ]);
 }

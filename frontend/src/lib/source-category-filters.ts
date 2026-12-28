@@ -1,5 +1,5 @@
 import { dbQuery } from "@/lib/db";
-import type { SourceProduct } from "@/types";
+import type { SourceCode, SourceProduct } from "@/types";
 
 export const DEFAULT_ALTIVOX_ALLOWED_PATTERNS: RegExp[] = [
   /chat\s*gpt|\bgpt\b|gpt[-\s]?\d|openai|open\s*ai|sora/i,
@@ -154,7 +154,17 @@ export function isDefaultAltivoxProductAllowed(p: Partial<SourceProduct>): boole
   return DEFAULT_ALTIVOX_ALLOWED_PATTERNS.some((rx) => rx.test(hay));
 }
 
+export function buildScopedCategoryKey(sourceCode: SourceCode, slug: string): string {
+  const cleanSlug = normalizeCategoryKey(slug);
+  // Preserve unprefixed keys for ALTIVOX so all existing DB toggle/merge rules remain 100% intact
+  if (sourceCode === "ALTIVOX") {
+    return cleanSlug;
+  }
+  return `${sourceCode.toLowerCase()}:${cleanSlug}`;
+}
+
 export interface SourceCategoryFilterRule {
+  sourceCode: SourceCode;
   enabled: boolean;
   targetGroupName: string | null;
 }
@@ -187,6 +197,7 @@ export async function ensureSourceCategoryFiltersTable(): Promise<void> {
     await dbQuery(`
       CREATE TABLE IF NOT EXISTS source_category_filters (
         category_key      VARCHAR(128) PRIMARY KEY,
+        source_code       VARCHAR(32) NOT NULL DEFAULT 'ALTIVOX',
         display_name      VARCHAR(255) NOT NULL,
         enabled           BOOLEAN NOT NULL DEFAULT TRUE,
         target_group_name VARCHAR(255),
@@ -195,6 +206,9 @@ export async function ensureSourceCategoryFiltersTable(): Promise<void> {
     `);
     await dbQuery(
       `ALTER TABLE source_category_filters ADD COLUMN IF NOT EXISTS target_group_name VARCHAR(255)`
+    );
+    await dbQuery(
+      `ALTER TABLE source_category_filters ADD COLUMN IF NOT EXISTS source_code VARCHAR(32) NOT NULL DEFAULT 'ALTIVOX'`
     );
     globalThis.__aishopSourceCatFiltersReady = true;
   } catch (err) {
@@ -226,11 +240,19 @@ export async function getSourceCategoryFilterMap(
   try {
     const res = await dbQuery<{
       category_key: string;
+      source_code: string | null;
       enabled: boolean;
       target_group_name: string | null;
-    }>(`SELECT category_key, enabled, target_group_name FROM source_category_filters`);
+    }>(`SELECT category_key, source_code, enabled, target_group_name FROM source_category_filters`);
     for (const row of res?.rows ?? []) {
-      map.set(String(row.category_key), {
+      const key = String(row.category_key);
+      const inferredSource: SourceCode = row.source_code
+        ? (String(row.source_code).toUpperCase() as SourceCode)
+        : key.startsWith("lehai:")
+          ? "LEHAI"
+          : "ALTIVOX";
+      map.set(key, {
+        sourceCode: inferredSource,
         enabled: Boolean(row.enabled),
         targetGroupName: row.target_group_name ? String(row.target_group_name).trim() || null : null,
       });
@@ -243,35 +265,41 @@ export async function getSourceCategoryFilterMap(
 }
 
 export async function upsertSourceCategoryFilter(input: {
+  sourceCode?: SourceCode;
   categoryKey: string;
   displayName: string;
   enabled: boolean;
   targetGroupName?: string | null;
 }): Promise<void> {
   await ensureSourceCategoryFiltersTable();
+  const sourceCode: SourceCode =
+    input.sourceCode ||
+    (input.categoryKey.startsWith("lehai:") ? "LEHAI" : "ALTIVOX");
   const hasTarget = input.targetGroupName !== undefined;
   const cleanTarget = hasTarget ? String(input.targetGroupName || "").trim() || null : null;
 
   if (hasTarget) {
     await dbQuery(
-      `INSERT INTO source_category_filters (category_key, display_name, enabled, target_group_name, updated_at)
-       VALUES ($1, $2, $3, $4, NOW())
+      `INSERT INTO source_category_filters (category_key, source_code, display_name, enabled, target_group_name, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
        ON CONFLICT (category_key) DO UPDATE SET
+         source_code = EXCLUDED.source_code,
          display_name = EXCLUDED.display_name,
          enabled = EXCLUDED.enabled,
          target_group_name = EXCLUDED.target_group_name,
          updated_at = NOW()`,
-      [input.categoryKey, input.displayName, Boolean(input.enabled), cleanTarget]
+      [input.categoryKey, sourceCode, input.displayName, Boolean(input.enabled), cleanTarget]
     );
   } else {
     await dbQuery(
-      `INSERT INTO source_category_filters (category_key, display_name, enabled, updated_at)
-       VALUES ($1, $2, $3, NOW())
+      `INSERT INTO source_category_filters (category_key, source_code, display_name, enabled, updated_at)
+       VALUES ($1, $2, $3, $4, NOW())
        ON CONFLICT (category_key) DO UPDATE SET
+         source_code = EXCLUDED.source_code,
          display_name = EXCLUDED.display_name,
          enabled = EXCLUDED.enabled,
          updated_at = NOW()`,
-      [input.categoryKey, input.displayName, Boolean(input.enabled)]
+      [input.categoryKey, sourceCode, input.displayName, Boolean(input.enabled)]
     );
   }
   clearSourceCategoryFilterCache();

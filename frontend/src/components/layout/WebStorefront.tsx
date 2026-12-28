@@ -556,10 +556,20 @@ export function WebStorefront({
     }
 
     const needsUpgradeInfo =
-      selectedProduct.isUpgradeAccount || selectedProduct.deliveryMode === "add_mail";
-    if (needsUpgradeInfo && !customerEmail.trim()) {
-      setOrderError("Vui lòng nhập đầy đủ thông tin tài khoản / Email cần nâng cấp.");
-      return;
+      selectedProduct.requiresCustomerEmail ||
+      selectedProduct.isUpgradeAccount ||
+      selectedProduct.deliveryMode === "add_mail";
+    if (needsUpgradeInfo) {
+      const lines = customerEmail
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (lines.length < orderQty) {
+        setOrderError(
+          `Sản phẩm này yêu cầu nhập đủ ${orderQty} dòng thông tin tài khoản/email (mỗi dòng 1 tài khoản).`
+        );
+        return;
+      }
     }
 
     setOrderError(null);
@@ -2339,12 +2349,15 @@ export function WebStorefront({
                         type="button"
                         className="icon-btn"
                         style={{ width: 34, height: 34 }}
+                        disabled={selectedProduct.quantityFixed === 1}
                         onClick={() =>
-                          setOrderQty((q) =>
-                            selectedProduct.available != null
-                              ? Math.min(selectedProduct.available, q + 1)
-                              : q + 1
-                          )
+                          setOrderQty((q) => {
+                            if (selectedProduct.quantityFixed === 1) return 1;
+                            const maxByStock = selectedProduct.available ?? Infinity;
+                            const maxByOrder = selectedProduct.maxQuantityPerOrder ?? Infinity;
+                            const cap = Math.min(maxByStock, maxByOrder);
+                            return Number.isFinite(cap) ? Math.min(cap, q + 1) : q + 1;
+                          })
                         }
                       >
                         <Plus size={15} />
@@ -2451,7 +2464,8 @@ export function WebStorefront({
                     </div>
                   )}
 
-                  {(selectedProduct.isUpgradeAccount ||
+                  {(selectedProduct.requiresCustomerEmail ||
+                    selectedProduct.isUpgradeAccount ||
                     selectedProduct.deliveryMode === "add_mail") && (
                     <div className="field">
                       <label>

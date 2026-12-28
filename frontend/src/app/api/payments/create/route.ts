@@ -4,10 +4,11 @@ import { evaluateCouponForOrder } from "@/lib/coupons";
 import { encryptPayload, parseEncryptedOrPlainJson } from "@/lib/payload-crypto";
 import {
   createPayOsPayment,
-  getAltivoxBalanceCached,
+  getSourceBalanceCached,
   notifyAdminInsufficientBalancePreOrder,
 } from "@/lib/payos-server";
 import { calculateSellingPrice, getPricingConfigAsync } from "@/lib/pricing";
+import { parseSourceFromProductId } from "@/lib/sources";
 import { getWebSessionUser } from "@/lib/web-auth";
 
 export const maxDuration = 30;
@@ -52,6 +53,42 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (product.quantityFixed && quantity !== product.quantityFixed) {
+      return NextResponse.json(
+        { success: false, message: `Sản phẩm này chỉ cho phép mua cố định ${product.quantityFixed} suất mỗi đơn` },
+        { status: 400 }
+      );
+    }
+
+    if (product.maxQuantityPerOrder && quantity > product.maxQuantityPerOrder) {
+      return NextResponse.json(
+        { success: false, message: `Sản phẩm này cho phép tối đa ${product.maxQuantityPerOrder} suất mỗi đơn` },
+        { status: 400 }
+      );
+    }
+
+    const rawCustomerEmail = body?.customerEmail ? String(body.customerEmail).trim() : "";
+    if (product.purchaseType === "chatgpt_business") {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+      const parsedEmails = Array.from(
+        new Set(
+          rawCustomerEmail
+            .split(/[\r\n,;]+/)
+            .map((e) => e.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      );
+      if (parsedEmails.length !== quantity || parsedEmails.some((e) => !emailRegex.test(e))) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Gói nâng cấp này yêu cầu nhập đúng ${quantity} địa chỉ email hợp lệ, không trùng nhau (mỗi dòng 1 email).`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const costUnitPrice = Number(product.price);
     const sellingUnitPrice = calculateSellingPrice(product.id, costUnitPrice, pricingConfig);
     const subtotalAmount = sellingUnitPrice * quantity;
@@ -91,11 +128,13 @@ export async function POST(req: NextRequest) {
       discountAmount = evalRes.discountAmount;
     }
 
-    // Layer 1: Check Altivox wallet balance BEFORE creating QR so customers never pay into an empty source wallet
+    // Layer 1: Check EXACT supplier wallet balance BEFORE creating QR so customers never pay into an empty source wallet
     if (totalCost > 0) {
-      const balInfo = await getAltivoxBalanceCached(25);
+      const { sourceCode } = parseSourceFromProductId(product.id);
+      const balInfo = await getSourceBalanceCached(sourceCode, 25);
       if (balInfo.status === "ok" && balInfo.balance !== null && balInfo.balance < totalCost) {
         await notifyAdminInsufficientBalancePreOrder({
+          sourceCode,
           productId: product.id,
           productName: product.name,
           quantity,
